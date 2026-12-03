@@ -772,6 +772,43 @@ jobs:
           Get-Process pwsh | Where-Object { $_.MainWindowTitle -eq "FindTest" } | Stop-Process
           "COUNT TEST PASSED"
 
+      - name: Test Link in a Chrome profile
+        shell: pwsh
+        run: |
+          Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+          Get-Process chrome -ErrorAction SilentlyContinue | Stop-Process -Force
+          $ud = "$env:LOCALAPPDATA\Google\Chrome\User Data"
+          New-Item -ItemType Directory -Force "$ud\Default", "$ud\Profile 2" | Out-Null
+          '{"profile":{"info_cache":{"Default":{"name":"Person 1"},"Profile 2":{"name":"Work"}}}}' | Set-Content "$ud\Local State" -Encoding utf8
+          Start-Process dist\KeyPresser\KeyPresser.exe -ArgumentList "--no-settings --list-profiles --log $pwd\prof_log.txt" -PassThru | Wait-Process -Timeout 30
+          "--- profiles"; Get-Content prof_log.txt
+          $pl = Get-Content prof_log.txt
+          if (-not ($pl -match "exe Chrome .*chrome\.exe")) { throw "chrome.exe not found" }
+          if (-not ($pl -match "profile Chrome \[Profile 2\] Work")) { throw "profile Work not listed" }
+          $steps = @(@{type="link"; name="work chrome"; url="https://example.com/kp-test"; browser="Chrome"; profile_dir="Profile 2"; profile_name="Work"; new_window=$true; private=$false; amin=5; amax=5})
+          @{loops=1; steps=$steps} | ConvertTo-Json -Depth 5 | Set-Content seq_prof.json -Encoding utf8
+          $p = Start-Process dist\KeyPresser\KeyPresser.exe -ArgumentList "--mode sequence --seq-file $pwd\seq_prof.json --start --no-settings --delay 1 --quit-when-done" -PassThru
+          Start-Sleep 5
+          $cl = (Get-CimInstance Win32_Process -Filter "name='chrome.exe'" | Select-Object -ExpandProperty CommandLine) -join "`n"
+          $bmp = New-Object System.Drawing.Bitmap 1024, 768
+          [System.Drawing.Graphics]::FromImage($bmp).CopyFromScreen(0, 0, 0, 0, [System.Drawing.Size]::new(1024, 768))
+          $bmp.Save("$pwd\kp_chrome_profile.png")
+          $p | Wait-Process -Timeout 30 -ErrorAction SilentlyContinue
+          $first = ($cl -split "`n" | Where-Object { $_ -match "profile-directory" } | Select-Object -First 1)
+          "Chrome started with: $first"
+          if ($cl -notmatch "--profile-directory=`"?Profile 2") { throw "Chrome was not started with Profile 2" }
+          if ($cl -notmatch "example\.com/kp-test") { throw "URL missing" }
+          Get-Process chrome -ErrorAction SilentlyContinue | Stop-Process -Force
+          "CHROME PROFILE TEST PASSED"
+          $seq = @{loops=1; steps=$steps}
+          $seq | ConvertTo-Json -Depth 5 | Set-Content seq_prof.json -Encoding utf8
+          $p = Start-Process dist\KeyPresser\KeyPresser.exe -ArgumentList "--no-settings --seq-file $pwd\seq_prof.json --open-step-editor 0" -PassThru
+          Start-Sleep 7
+          $bmp = New-Object System.Drawing.Bitmap 1024, 768
+          [System.Drawing.Graphics]::FromImage($bmp).CopyFromScreen(0, 0, 0, 0, [System.Drawing.Size]::new(1024, 768))
+          $bmp.Save("$pwd\kp_step_link_profile.png")
+          $p | Stop-Process
+
       - name: Screenshot Count step editor
         shell: pwsh
         run: |
@@ -840,6 +877,8 @@ jobs:
             kp_draw_box.png
             kp_recording.png
             kp_step_count.png
+            kp_step_link_profile.png
+            kp_chrome_profile.png
             kp_size_small.png
             kp_size_large.png
           make_latest: false

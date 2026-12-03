@@ -177,7 +177,110 @@ def fix_url(url):
     return url
 
 
-def open_link(url):
+BROWSERS = {
+    "Chrome": {
+        "exe": [r"%ProgramFiles%\Google\Chrome\Application\chrome.exe",
+                r"%ProgramFiles(x86)%\Google\Chrome\Application\chrome.exe",
+                r"%LOCALAPPDATA%\Google\Chrome\Application\chrome.exe"],
+        "reg": "chrome.exe",
+        "data": r"%LOCALAPPDATA%\Google\Chrome\User Data",
+        "private": "--incognito"},
+    "Edge": {
+        "exe": [r"%ProgramFiles(x86)%\Microsoft\Edge\Application\msedge.exe",
+                r"%ProgramFiles%\Microsoft\Edge\Application\msedge.exe"],
+        "reg": "msedge.exe",
+        "data": r"%LOCALAPPDATA%\Microsoft\Edge\User Data",
+        "private": "--inprivate"},
+}
+
+
+def browser_exe(name):
+    """Full path of chrome.exe / msedge.exe, or None."""
+    b = BROWSERS.get(name)
+    if not b:
+        return None
+    for p in b["exe"]:
+        path = os.path.expandvars(p)
+        if os.path.isfile(path):
+            return path
+    try:
+        import winreg
+        for root in (winreg.HKEY_CURRENT_USER, winreg.HKEY_LOCAL_MACHINE):
+            try:
+                with winreg.OpenKey(root, "SOFTWARE\\Microsoft\\Windows\\"
+                                          "CurrentVersion\\App Paths\\"
+                                          + b["reg"]) as k:
+                    path = winreg.QueryValue(k, None)
+                    if path and os.path.isfile(path):
+                        return path
+            except OSError:
+                pass
+    except ImportError:
+        pass
+    return None
+
+
+def browser_profiles(name):
+    """[(folder, shown name), ...] e.g. [("Default", "Person 1"),
+    ("Profile 2", "Work")], read from the browser's 'Local State' file."""
+    b = BROWSERS.get(name)
+    if not b:
+        return []
+    data = os.path.expandvars(b["data"])
+    out = []
+    try:
+        with open(os.path.join(data, "Local State"), encoding="utf-8") as f:
+            cache = json.load(f).get("profile", {}).get("info_cache", {})
+        for folder, info in cache.items():
+            nm = (info.get("name") or folder).strip()
+            if info.get("gaia_name") and info.get("gaia_name") not in nm:
+                nm = f"{nm} ({info['gaia_name']})"
+            out.append((folder, nm))
+    except Exception:
+        pass
+    if not out:
+        try:
+            for folder in os.listdir(data):
+                if folder == "Default" or folder.startswith("Profile "):
+                    if os.path.isdir(os.path.join(data, folder)):
+                        out.append((folder, folder))
+        except OSError:
+            pass
+
+    def key(p):
+        if p[0] == "Default":
+            return (0, 0)
+        m = re.search(r"\d+", p[0])
+        return (1, int(m.group()) if m else 999)
+    return sorted(out, key=key)
+
+
+def link_args(url, opts):
+    """Command line to open url in the chosen browser profile, or None."""
+    name = (opts or {}).get("browser", "")
+    exe = browser_exe(name)
+    if not exe:
+        return None
+    args = [exe]
+    if opts.get("profile_dir"):
+        args.append(f"--profile-directory={opts['profile_dir']}")
+    if opts.get("private"):
+        args.append(BROWSERS[name]["private"])
+    if opts.get("new_window"):
+        args.append("--new-window")
+    args.append(url)
+    return args
+
+
+def open_link(url, opts=None):
+    """Open url: in a chosen Chrome / Edge profile, or the default browser."""
+    args = link_args(url, opts) if (opts or {}).get("browser") else None
+    if args:
+        try:
+            subprocess.Popen(args, close_fds=True)
+            return
+        except Exception:
+            pass
     try:
         if sys.platform == "win32":
             os.startfile(url)
@@ -185,6 +288,19 @@ def open_link(url):
             webbrowser.open(url, new=2)
     except Exception:
         webbrowser.open(url, new=2)
+
+
+def link_where(opts):
+    """Short text like 'Chrome · Work · incognito' (or '')."""
+    b = (opts or {}).get("browser")
+    if not b:
+        return ""
+    parts = [b, opts.get("profile_name") or "last used profile"]
+    if opts.get("private"):
+        parts.append("incognito" if b == "Chrome" else "InPrivate")
+    if opts.get("new_window"):
+        parts.append("new window")
+    return " · ".join(parts)
 
 
 def _guid(text):
@@ -1367,6 +1483,88 @@ class Dialog(tk.Toplevel):
         NumField(rr, amax, step=0.5).pack(side="left")
         return r
 
+    def browser_rows(self, master, opts):
+        """Open in: Default / Chrome / Edge, profile, new window, private."""
+        self.b_browser = tk.StringVar(value=opts.get("browser") or
+                                      "Default browser")
+        self.b_dir = opts.get("profile_dir", "")
+        self.b_name = tk.StringVar(value=opts.get("profile_name", ""))
+        self.b_new = tk.BooleanVar(value=bool(opts.get("new_window")))
+        self.b_priv = tk.BooleanVar(value=bool(opts.get("private")))
+        f = tk.Frame(master, bg=self.BG)
+        self.label(f, "Open in:").pack(anchor="w", pady=(8, 0))
+        Choice(f, self.b_browser, ["Default browser", "Chrome", "Edge"],
+               cols=3).pack(fill="x", pady=(2, 4))
+        self.b_more = tk.Frame(f, bg=self.BG)
+        pr = tk.Frame(self.b_more, bg=self.BG)
+        pr.pack(fill="x")
+        self.label(pr, "Profile: ").pack(side="left")
+        self.b_prof_btn = soft_button(pr, "", self.pick_profile, size=12)
+        self.b_prof_btn.pack(side="left", fill="x", expand=True)
+        Toggle(self.b_more, "Open in a new window", self.b_new
+               ).pack(fill="x", pady=(4, 0))
+        Toggle(self.b_more, "Incognito / InPrivate", self.b_priv
+               ).pack(fill="x", pady=(4, 0))
+        self.b_info = self.label(self.b_more, "", size=10, bold=False,
+                                 fg="#666")
+        self.b_info.pack(anchor="w")
+
+        def draw(*a):
+            br = self.b_browser.get()
+            if br in BROWSERS:
+                self.b_more.pack(fill="x")
+                self.b_prof_btn.config(
+                    text=f"👤  {self.b_name.get() or 'Last used profile'}  ▾")
+                exe = browser_exe(br)
+                self.b_info.config(text=f"Found: {exe}" if exe else
+                                   f"{br} was not found on this PC - the "
+                                   f"default browser will be used.")
+            else:
+                self.b_more.pack_forget()
+
+        self.b_draw = draw
+        self.b_browser.trace_add("write", lambda *a: (self._clear_profile(),
+                                                      draw()))
+        self.b_name.trace_add("write", draw)
+        draw()
+        return f
+
+    def _clear_profile(self):
+        self.b_dir = ""
+        self.b_name.set("")
+
+    def pick_profile(self):
+        br = self.b_browser.get()
+        profs = browser_profiles(br)
+        if not profs:
+            messagebox.showinfo("Profiles", f"No {br} profiles were found on "
+                                "this PC. It will open in the last used "
+                                "profile.", parent=self)
+            return
+        names = ["Last used profile"] + [f"{nm}  [{d}]" for d, nm in profs]
+        cur = next((f"{nm}  [{d}]" for d, nm in profs if d == self.b_dir),
+                   "Last used profile")
+        r = ChoicePicker(self, "Choose profile", f"{br} profiles on this PC:",
+                         names, cur).run()
+        if not r:
+            return
+        if r == "Last used profile":
+            self.b_dir = ""
+            self.b_name.set("")
+        else:
+            d, nm = profs[names.index(r) - 1]
+            self.b_dir = d
+            self.b_name.set(nm)
+
+    def browser_opts(self):
+        br = self.b_browser.get()
+        if br not in BROWSERS:
+            return {"browser": "", "profile_dir": "", "profile_name": "",
+                    "new_window": False, "private": False}
+        return {"browser": br, "profile_dir": self.b_dir,
+                "profile_name": self.b_name.get(),
+                "new_window": self.b_new.get(), "private": self.b_priv.get()}
+
     def url_row(self, master, var):
         r = tk.Frame(master, bg=self.BG)
         self.label(r, "Link (web address):").pack(anchor="w")
@@ -1388,6 +1586,23 @@ class Dialog(tk.Toplevel):
                     ).pack(side="left", padx=(0, 6))
         soft_button(b, "✖ Clear", lambda: var.set("")).pack(side="left")
         return r
+
+
+class ChoicePicker(Dialog):
+    """Tap one of a list of names."""
+
+    def __init__(self, parent, title, text, names, current=""):
+        super().__init__(parent, title)
+        self.var = tk.StringVar(value=current if current in names
+                                else names[0])
+        self.label(self.body, text).pack(anchor="w")
+        Choice(self.body, self.var, names, cols=1, size=12
+               ).pack(fill="x", pady=4)
+        self.footer()
+
+    def ok(self):
+        self.result = self.var.get()
+        self.destroy()
 
 
 class SeqPicker(Dialog):
@@ -1592,6 +1807,7 @@ class StepDialog(Dialog):
         # --- link panel
         lp = self.link_panel = tk.Frame(self.area, bg=self.BG)
         self.url_row(lp, self.url).pack(fill="x")
+        self.browser_rows(lp, s).pack(fill="x")
 
         # --- read panel
         rd = self.read_panel = tk.Frame(self.area, bg=self.BG)
@@ -2502,6 +2718,7 @@ class StepDialog(Dialog):
                                      parent=self)
                 return
             st["url"] = url
+            st.update(self.browser_opts())
         self.result = st
         self.destroy()
 
@@ -2549,6 +2766,7 @@ class LinkDialog(Dialog):
         self.max = tk.StringVar(value=fmt(l["max"]))
         b = self.body
         self.url_row(b, self.url).pack(fill="x")
+        self.browser_rows(b, l).pack(fill="x")
         self.label(b, "When:").pack(anchor="w", pady=(10, 0))
         Choice(b, self.mode, ["Open once", "Repeat"], cols=2
                ).pack(fill="x", pady=(2, 8))
@@ -2578,6 +2796,7 @@ class LinkDialog(Dialog):
             return
         self.result = {"url": url, "mode": "loop" if loop else "once",
                        "min": a, "max": c}
+        self.result.update(self.browser_opts())
         self.destroy()
 
 
@@ -3089,6 +3308,8 @@ def describe(st):
         d = f"⌨ {st.get('key')}"
     elif t == "link":
         d = f"🔗 {st.get('url')}"
+        if st.get("browser"):
+            d += f"  ({link_where(st)})"
     elif t == "count":
         nm = st.get("save_as", "count")
         how = (f"count \u201c{st.get('keyword', '')}\u201d" if st.get("by") != "read"
@@ -3190,6 +3411,12 @@ class App:
             root.after(int(args.pause_at * 1000), self.toggle_pause)
             root.after(int((args.pause_at + args.pause_for) * 1000),
                        self.toggle_pause)
+        if args.list_profiles:
+            for br in BROWSERS:
+                self.log(f"exe {br} {browser_exe(br)}")
+                for d, nm in browser_profiles(br):
+                    self.log(f"profile {br} [{d}] {nm}")
+            root.after(800, self.close)
         if args.record_test:
             root.after(600, self.start_recording)
         if args.draw_box_test:
@@ -4220,7 +4447,7 @@ class App:
     def test_link(self):
         i = self._sel(self.ltree)
         if i is not None:
-            open_link(self.links[i]["url"])
+            open_link(self.links[i]["url"], self.links[i])
 
     def choose_key(self):
         k = KeyChooser(self.root, self.key.get()).run()
@@ -4965,7 +5192,7 @@ class App:
                                   f"{times}")
             elif t == "link":
                 self.gate()
-                open_link(st["url"])
+                open_link(st["url"], st)
                 n["link"] += 1
                 self.log(f"seq {loop} {sid} link {st['url']}")
                 self.q.put(("count", n))
@@ -5235,7 +5462,7 @@ class App:
             elif t["kind"] == "link":
                 l = t["l"]
                 self.gate()
-                open_link(l["url"])
+                open_link(l["url"], l)
                 n["link"] += 1
                 self.log(f"link {t['i'] + 1} {l['url']}")
                 if l["mode"] == "once":
@@ -5350,6 +5577,7 @@ def main():
     p.add_argument("--draw-box-test", action="store_true")
     p.add_argument("--record-test", action="store_true")
     p.add_argument("--record-out", default="")
+    p.add_argument("--list-profiles", action="store_true")
     p.add_argument("--pause-at", type=float, default=0)
     p.add_argument("--pause-for", type=float, default=0)
     p.add_argument("--ui-size", choices=list(SIZES), default=None)
