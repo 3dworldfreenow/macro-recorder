@@ -833,14 +833,14 @@ jobs:
           $parts = $line.Split(' '); $gx = [int]$parts[4]; $gy = [int]$parts[5]
           [M5]::SetCursorPos($gx, $gy) | Out-Null; Start-Sleep -Milliseconds 200
           [M5]::mouse_event(2,0,0,0,0)
-          for ($k = 1; $k -le 10; $k++) { [M5]::SetCursorPos($gx, $gy + 15 * $k) | Out-Null; [M5]::mouse_event(1,0,0,0,0); Start-Sleep -Milliseconds 60 }
+          for ($k = 1; $k -le 10; $k++) { [M5]::SetCursorPos($gx, $gy - 15 * $k) | Out-Null; [M5]::mouse_event(1,0,0,0,0); Start-Sleep -Milliseconds 60 }
           [M5]::mouse_event(4,0,0,0,0)
           $p | Wait-Process -Timeout 30 -ErrorAction SilentlyContinue
           $end = (Get-Content a.txt | Select-String "geom_end" | Select-Object -Last 1).Line.Split(' ')[2]
           $start = $parts[2]
           "before drag: $start   after drag: $end"
           $h0 = [int]($start -split '[x+]')[1]; $h1 = [int]($end -split '[x+]')[1]
-          if ([math]::Abs(($h1 - $h0) - 150) -gt 12) { throw "window should grow by ~150 px (grew $($h1 - $h0))" }
+          if ([math]::Abs(($h0 - $h1) - 150) -gt 12) { throw "window should shrink by ~150 px (changed $($h1 - $h0))" }
           $p = Start-Process "$d\KeyPresser.exe" -ArgumentList "--log-geometry --quit-soon 5 --log $pwd\b.txt" -PassThru
           $p | Wait-Process -Timeout 30 -ErrorAction SilentlyContinue
           $again = (Get-Content b.txt | Select-String " grip ").Line.Split(' ')[2]
