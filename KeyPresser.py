@@ -3761,6 +3761,11 @@ class App:
                    size=13, pady=10).pack(side="left", padx=(6, 0))
         self._lbl(sq, "Steps run from top to bottom, then start again.",
                   fg="#555").pack(anchor="w")
+        # everything under the list sits at the bottom, so when space is
+        # short the LIST gives up room (not the buttons), and when the
+        # window is stretched the list gets all the extra room
+        low = tk.Frame(sq, bg=self.BG)
+        low.pack(side="bottom", fill="x")
         fr, self.stree = self._tree(sq, [("n", "#", 36, "center"),
                                          ("name", "Name", 120, "w"),
                                          ("step", "Step", 250, "w"),
@@ -3768,7 +3773,7 @@ class App:
                                          ("wait", "Then wait", 110,
                                           "center")], height=6)
         fr.pack(fill="both", expand=True, pady=(6, 0))
-        self.grip = tk.Label(sq, text="═══   ⇕  drag here to make the list "
+        self.grip = tk.Label(low, text="═══   ⇕  drag here to make the list "
                                       "bigger / smaller   ═══",
                              bg="#dfe5ec", fg="#555", font=(FONT, sz(9)),
                              cursor="sb_v_double_arrow", pady=sz(4))
@@ -3776,28 +3781,28 @@ class App:
         self.grip.bind("<ButtonPress-1>", self._grip_press)
         self.grip.bind("<B1-Motion>", self._grip_move)
         self.stree.bind("<Double-1>", lambda e: self.edit_step())
-        ar = tk.Frame(sq, bg=self.BG)
+        ar = tk.Frame(low, bg=self.BG)
         ar.pack(fill="x", pady=(0, 4))
         big_button(ar, "➕  Add step", self.add_step, bg=GREEN, abg=GREEN_A,
                    size=14, pady=12).pack(side="left", fill="x", expand=True)
         big_button(ar, "⏺  Record", self.start_recording, bg=RED,
                    abg=RED_A, size=14, pady=12).pack(side="left",
                                                      padx=(6, 0))
-        self._btn_row(sq, [("✏ Edit", self.edit_step),
+        self._btn_row(low, [("✏ Edit", self.edit_step),
                            ("🗑 Delete", self.delete_step),
                            ("▲ Up", lambda: self.move_step(-1)),
                            ("▼ Down", lambda: self.move_step(1)),
                            ("⧉ Copy", self.copy_step),
                            ("▶ Test", self.test_step)],
                       cols=6, size=11).pack(fill="x")
-        lr = tk.Frame(sq, bg=self.BG)
+        lr = tk.Frame(low, bg=self.BG)
         lr.pack(anchor="w", pady=(10, 0))
         self._lbl(lr, "Repeat whole sequence:  ", bold=True).pack(side="left")
         self.loops = tk.StringVar(
             value=str(self.seqs[self.cur].get("loops", "0")))
         NumField(lr, self.loops, step=1).pack(side="left")
         self._lbl(lr, "  times (0 = forever)").pack(side="left")
-        wd = tk.Frame(sq, bg=self.BG)
+        wd = tk.Frame(low, bg=self.BG)
         wd.pack(fill="x", pady=(6, 0))
         self._lbl(wd, "When finished:  ", bold=True).pack(side="left")
         cur_sq = self.seqs[self.cur]
@@ -3807,7 +3812,7 @@ class App:
         self.then_seq = tk.StringVar(value=cur_sq.get("then_seq", ""))
         Choice(wd, self.then_var, WHEN_DONE, cols=3, size=11
                ).pack(side="left", fill="x", expand=True)
-        self.then_row = tk.Frame(sq, bg=self.BG)
+        self.then_row = tk.Frame(low, bg=self.BG)
         self._lbl(self.then_row, "   then run:  ").pack(side="left")
         seq_chooser(self.then_row, self.then_seq,
                     lambda: [q["name"] for q in self.seqs], self.root
@@ -3859,6 +3864,8 @@ class App:
         self.points_on = tk.BooleanVar(value=s.get("points_on", True))
         Toggle(mf, "Click these points (each on its own timer)",
                self.points_on).pack(fill="x")
+        low = tk.Frame(mf, bg=self.BG)
+        low.pack(side="bottom", fill="x")
         fr, self.tree = self._tree(mf, [("n", "#", 40, "center"),
                                         ("xy", "Point (X, Y)", 150, "w"),
                                         ("click", "Click", 80, "center"),
@@ -3866,14 +3873,14 @@ class App:
                                          "center")], height=5)
         fr.pack(fill="both", expand=True, pady=6)
         self.tree.bind("<Double-1>", lambda e: self.edit_point())
-        big_button(mf, "📍  Pick point (tap the spot)", self.pick_point,
+        big_button(low, "📍  Pick point (tap the spot)", self.pick_point,
                    bg=GREEN, abg=GREEN_A, size=14, pady=12
                    ).pack(fill="x", pady=(0, 4))
-        self._btn_row(mf, [("✏ Edit", self.edit_point),
+        self._btn_row(low, [("✏ Edit", self.edit_point),
                            ("🗑 Delete", self.delete_point),
                            ("▶ Test click", self.test_point)],
                       cols=3).pack(fill="x")
-        d = tk.Frame(mf, bg=self.BG)
+        d = tk.Frame(low, bg=self.BG)
         d.pack(anchor="w", pady=(8, 0))
         self._lbl(d, "New points every  ", bold=True).pack(side="left")
         self.pmin = tk.StringVar(value=str(s.get("pmin", "10")))
@@ -3883,10 +3890,10 @@ class App:
         NumField(d, self.pmax, step=1, width=4).pack(side="left")
         self._lbl(d, " sec").pack(side="left")
         self.restore = tk.BooleanVar(value=s.get("restore", True))
-        Toggle(mf, "Put mouse back after each click", self.restore
+        Toggle(low, "Put mouse back after each click", self.restore
                ).pack(fill="x", pady=(8, 0))
         self.mouse_pos = tk.StringVar(value="")
-        tk.Label(mf, textvariable=self.mouse_pos, bg=self.BG, fg="#06c",
+        tk.Label(low, textvariable=self.mouse_pos, bg=self.BG, fg="#06c",
                  font=(FONT, sz(11))).pack(anchor="w", pady=(4, 0))
 
         # ---------------- Links timer tab
@@ -3895,19 +3902,21 @@ class App:
         self.links_on = tk.BooleanVar(value=s.get("links_on", True))
         Toggle(lf, "Open these links in the browser", self.links_on
                ).pack(fill="x")
+        low = tk.Frame(lf, bg=self.BG)
+        low.pack(side="bottom", fill="x")
         fr, self.ltree = self._tree(lf, [("n", "#", 40, "center"),
                                          ("url", "Link", 300, "w"),
                                          ("when", "When", 130, "center")],
                                     height=6)
         fr.pack(fill="both", expand=True, pady=6)
         self.ltree.bind("<Double-1>", lambda e: self.edit_link())
-        big_button(lf, "➕  Add link", self.add_link, bg=GREEN, abg=GREEN_A,
+        big_button(low, "➕  Add link", self.add_link, bg=GREEN, abg=GREEN_A,
                    size=14, pady=12).pack(fill="x", pady=(0, 4))
-        self._btn_row(lf, [("✏ Edit", self.edit_link),
+        self._btn_row(low, [("✏ Edit", self.edit_link),
                            ("🗑 Delete", self.delete_link),
                            ("▶ Test open", self.test_link)],
                       cols=3).pack(fill="x")
-        self._lbl(lf, "Once = opens one time at Start.  Repeat = opens at "
+        self._lbl(low, "Once = opens one time at Start.  Repeat = opens at "
                   "Start, then on its timer.\nEach open makes a new tab.",
                   size=10, fg="#666").pack(anchor="w", pady=(6, 0))
 
