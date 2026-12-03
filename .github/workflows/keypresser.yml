@@ -809,6 +809,56 @@ jobs:
           $bmp.Save("$pwd\kp_step_link_profile.png")
           $p | Stop-Process
 
+      - name: Test stretchable list (drag bar, remembered size, full screen)
+        shell: pwsh
+        run: |
+          Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+          Add-Type @"
+          using System; using System.Runtime.InteropServices;
+          public class M5 {
+            [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
+            [DllImport("user32.dll")] public static extern void mouse_event(int f, int dx, int dy, int d, int e);
+            [DllImport("user32.dll")] public static extern bool SetProcessDPIAware();
+          }
+          "@
+          [M5]::SetProcessDPIAware() | Out-Null
+          $d = "dist\KeyPresser"
+          Remove-Item "$d\projects" -Recurse -ErrorAction SilentlyContinue
+          Remove-Item "$d\keypresser_settings.json" -ErrorAction SilentlyContinue
+          Remove-Item a.txt, b.txt -ErrorAction SilentlyContinue
+          $p = Start-Process "$d\KeyPresser.exe" -ArgumentList "--log-geometry --quit-soon 11 --log $pwd\a.txt" -PassThru
+          for ($i = 0; $i -lt 30 -and -not (Select-String -Path a.txt -Pattern " grip " -Quiet -ErrorAction SilentlyContinue); $i++) { Start-Sleep -Milliseconds 300 }
+          $line = (Get-Content a.txt | Select-String " grip ").Line
+          "start: $line"
+          $parts = $line.Split(' '); $gx = [int]$parts[4]; $gy = [int]$parts[5]
+          [M5]::SetCursorPos($gx, $gy) | Out-Null; Start-Sleep -Milliseconds 200
+          [M5]::mouse_event(2,0,0,0,0)
+          for ($k = 1; $k -le 10; $k++) { [M5]::SetCursorPos($gx, $gy + 15 * $k) | Out-Null; [M5]::mouse_event(1,0,0,0,0); Start-Sleep -Milliseconds 60 }
+          [M5]::mouse_event(4,0,0,0,0)
+          $p | Wait-Process -Timeout 30 -ErrorAction SilentlyContinue
+          $end = (Get-Content a.txt | Select-String "geom_end" | Select-Object -Last 1).Line.Split(' ')[2]
+          $start = $parts[2]
+          "before drag: $start   after drag: $end"
+          $h0 = [int]($start -split '[x+]')[1]; $h1 = [int]($end -split '[x+]')[1]
+          if ([math]::Abs(($h1 - $h0) - 150) -gt 12) { throw "window should grow by ~150 px (grew $($h1 - $h0))" }
+          $p = Start-Process "$d\KeyPresser.exe" -ArgumentList "--log-geometry --quit-soon 5 --log $pwd\b.txt" -PassThru
+          $p | Wait-Process -Timeout 30 -ErrorAction SilentlyContinue
+          $again = (Get-Content b.txt | Select-String " grip ").Line.Split(' ')[2]
+          "next start: $again"
+          if ($again -ne $end) { throw "size/position should be remembered ($end)" }
+          Remove-Item "$d\projects" -Recurse -ErrorAction SilentlyContinue
+          Remove-Item "$d\keypresser_settings.json" -ErrorAction SilentlyContinue
+          $steps = @()
+          for ($k = 1; $k -le 14; $k++) { $steps += @{type="key"; key="Right Arrow (next)"; name="Step number $k"; amin=1; amax=2} }
+          @{loops=0; steps=$steps} | ConvertTo-Json -Depth 5 | Set-Content seq_big.json -Encoding utf8
+          $p = Start-Process "$d\KeyPresser.exe" -ArgumentList "--no-settings --seq-file $pwd\seq_big.json --zoom" -PassThru
+          Start-Sleep 6
+          $bmp = New-Object System.Drawing.Bitmap 1024, 768
+          [System.Drawing.Graphics]::FromImage($bmp).CopyFromScreen(0, 0, 0, 0, [System.Drawing.Size]::new(1024, 768))
+          $bmp.Save("$pwd\kp_fullscreen_list.png")
+          $p | Stop-Process
+          "STRETCH TEST PASSED"
+
       - name: Screenshot Count step editor
         shell: pwsh
         run: |
@@ -877,6 +927,7 @@ jobs:
             kp_draw_box.png
             kp_recording.png
             kp_step_count.png
+            kp_fullscreen_list.png
             kp_step_link_profile.png
             kp_chrome_profile.png
             kp_size_small.png

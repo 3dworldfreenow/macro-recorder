@@ -137,6 +137,7 @@ CLICK_TYPES = ["Left", "Right", "Double"]
 
 FONT = "Segoe UI"
 SIZES = {"Small": 0.72, "Medium": 0.84, "Large": 1.0}
+DIALOG_SIZES = {}          # remembered sizes of the step window etc.
 SCALE = SIZES["Medium"]
 
 
@@ -1326,6 +1327,12 @@ class Dialog(tk.Toplevel):
         topbar = tk.Frame(self, bg=self.BG, padx=16, pady=(8))
         topbar.pack(side="top", fill="x")
         keyboard_button(topbar, size=12).pack(side="right")
+        self.zoom_btn = soft_button(topbar, "⛶ Bigger", self.toggle_zoom,
+                                    size=11, padx=10, pady=6)
+        self.zoom_btn.pack(side="right", padx=(0, 6))
+        self.resizable(True, True)
+        self._sized = False
+        self._natural = None
         # scrollable body (drag with a finger, scrollbar or mouse wheel)
         self.vsb = ttk.Scrollbar(self, orient="vertical")
         self.canvas = tk.Canvas(self, bg=self.BG, highlightthickness=0,
@@ -1333,8 +1340,10 @@ class Dialog(tk.Toplevel):
         self.vsb.config(command=self.canvas.yview)
         self.canvas.pack(side="left", fill="both", expand=True)
         self.body = tk.Frame(self.canvas, bg=self.BG, padx=16, pady=10)
-        self.canvas.create_window(0, 0, window=self.body, anchor="nw")
+        self._win = self.canvas.create_window(0, 0, window=self.body,
+                                              anchor="nw")
         self.body.bind("<Configure>", self._resize)
+        self.canvas.bind("<Configure>", self._resize)
         self.bind("<ButtonPress-1>", self._press, add="+")
         self.bind("<B1-Motion>", self._motion, add="+")
         self.bind("<MouseWheel>", lambda e: self.canvas.yview_scroll(
@@ -1344,11 +1353,27 @@ class Dialog(tk.Toplevel):
     def _resize(self, e=None):
         bw = self.body.winfo_reqwidth()
         bh = self.body.winfo_reqheight()
-        avail = (self.winfo_screenheight() - 80
-                 - self.foot.winfo_reqheight())
-        ch = max(150, min(bh, avail))
-        self.canvas.config(width=bw, height=ch, scrollregion=(0, 0, bw, bh))
-        if bh > ch:
+        if not self._sized:
+            avail = (self.winfo_screenheight() - 80
+                     - self.foot.winfo_reqheight())
+            ch = max(150, min(bh, avail))
+            self.canvas.config(width=bw, height=ch)
+        else:
+            # the window was sized (by you or remembered): fill it, and
+            # only grow the width if something would be cut off
+            cw = self.canvas.winfo_width()
+            try:
+                zoomed = self.state() == "zoomed"
+            except tk.TclError:
+                zoomed = False
+            if cw > 1 and cw < bw - 2 and not zoomed:
+                self.geometry(f"{self.winfo_width() + bw - cw}x"
+                              f"{self.winfo_height()}")
+            ch = max(1, self.canvas.winfo_height())
+        cw = max(bw, self.canvas.winfo_width())
+        self.canvas.itemconfig(self._win, width=cw)
+        self.canvas.config(scrollregion=(0, 0, cw, bh))
+        if bh > ch + 2:
             if not self.vsb.winfo_ismapped():
                 self.vsb.pack(side="right", fill="y", before=self.canvas)
         elif self.vsb.winfo_ismapped():
@@ -1380,14 +1405,55 @@ class Dialog(tk.Toplevel):
                    size=14, pady=12).pack(side="left", fill="x",
                                           expand=True)
 
+    def toggle_zoom(self):
+        try:
+            if self.state() == "zoomed":
+                self.state("normal")
+                self.zoom_btn.config(text="⛶ Bigger")
+            else:
+                self.state("zoomed")
+                self.zoom_btn.config(text="⛶ Smaller")
+        except tk.TclError:
+            pass
+
+    def destroy(self):
+        """Remember the size if you changed it."""
+        try:
+            if self._sized and self._natural:
+                key = type(self).__name__
+                if self.state() == "zoomed":
+                    old = DIALOG_SIZES.get(key, list(self._natural))
+                    DIALOG_SIZES[key] = [old[0], old[1], True]
+                else:
+                    w, h = self.winfo_width(), self.winfo_height()
+                    if (abs(w - self._natural[0]) > 8 or
+                            abs(h - self._natural[1]) > 8 or
+                            key in DIALOG_SIZES):
+                        DIALOG_SIZES[key] = [w, h, False]
+        except Exception:
+            pass
+        super().destroy()
+
     def run(self):
         self.update_idletasks()
         self._resize()
         self.update_idletasks()
         w, h = self.winfo_reqwidth(), self.winfo_reqheight()
         sw, sh = self.winfo_screenwidth(), self.winfo_screenheight()
-        self.geometry(f"+{max(0, (sw - w) // 2)}"
+        saved = DIALOG_SIZES.get(type(self).__name__)
+        zoom = False
+        if saved:
+            w = min(max(int(saved[0]), w), sw)
+            h = min(max(int(saved[1]), 250), sh - 40)
+            zoom = bool(saved[2]) if len(saved) > 2 else False
+        self._natural = (w, h)
+        self.geometry(f"{w}x{h}+{max(0, (sw - w) // 2)}"
                       f"+{max(0, min((sh - h) // 3, sh - h - 60))}")
+        self._sized = True
+        self.minsize(min(w, sz(420)), sz(260))
+        if zoom:
+            self.toggle_zoom()
+        self.after(50, self._resize)
         self.grab_set()
         self.wait_window()
         if isinstance(self.parent, Dialog):      # back to the dialog below
@@ -3386,6 +3452,10 @@ class App:
 
         s = self._load_settings()
         self.mini_compact = bool(s.get("mini_compact", False))
+        self.win_geom = s.get("win_geom", "")
+        self.win_zoomed = bool(s.get("win_zoomed", False))
+        self._fitted = False
+        DIALOG_SIZES.update(s.get("dlg_sizes") or {})
         global SCALE
         self.ui_size = s.get("ui_size", "Medium")
         if self.args.ui_size:
@@ -3411,6 +3481,15 @@ class App:
             root.after(int(args.pause_at * 1000), self.toggle_pause)
             root.after(int((args.pause_at + args.pause_for) * 1000),
                        self.toggle_pause)
+        if args.zoom:
+            root.after(1200, self.toggle_zoom)
+        if args.log_geometry:
+            def _lg():
+                g = self.grip
+                self.log(f"geom {self.root.geometry()} grip "
+                         f"{g.winfo_rootx() + g.winfo_width() // 2} "
+                         f"{g.winfo_rooty() + g.winfo_height() // 2}")
+            root.after(2500, _lg)
         if args.list_profiles:
             for br in BROWSERS:
                 self.log(f"exe {br} {browser_exe(br)}")
@@ -3492,7 +3571,9 @@ class App:
                 "links_on": self.links_on.get(), "links": self.links,
                 "seqs": self._sync_loops(), "cur": self.cur,
                 "hide": self.hide.get(), "ui_size": self.ui_size,
-                "mini_compact": self.mini_compact}
+                "mini_compact": self.mini_compact,
+                "win_geom": self._normal_geom(),
+                "win_zoomed": self._is_zoomed(), "dlg_sizes": DIALOG_SIZES}
 
     def _save_settings(self):
         if self.args.no_settings:
@@ -3659,6 +3740,8 @@ class App:
         tk.Label(topbar, text="", bg=self.BG, fg="#37474f",
                  font=(FONT, sz(14), "bold")).pack(side="left")
         keyboard_button(topbar).pack(side="right")
+        soft_button(topbar, "⛶", self.toggle_zoom, size=13, padx=10, pady=5
+                    ).pack(side="right", padx=(0, 6))
         soft_button(topbar, f"Aa  {self.ui_size}", self.next_ui_size,
                     size=11, padx=12, pady=7).pack(side="right", padx=(0, 6))
         self.nb = ttk.Notebook(r)
@@ -3684,7 +3767,14 @@ class App:
                                          ("run", "Runs", 70, "center"),
                                          ("wait", "Then wait", 110,
                                           "center")], height=6)
-        fr.pack(fill="both", expand=True, pady=6)
+        fr.pack(fill="both", expand=True, pady=(6, 0))
+        self.grip = tk.Label(sq, text="═══   ⇕  drag here to make the list "
+                                      "bigger / smaller   ═══",
+                             bg="#dfe5ec", fg="#555", font=(FONT, sz(9)),
+                             cursor="sb_v_double_arrow", pady=sz(4))
+        self.grip.pack(fill="x", pady=(0, 6))
+        self.grip.bind("<ButtonPress-1>", self._grip_press)
+        self.grip.bind("<B1-Motion>", self._grip_move)
         self.stree.bind("<Double-1>", lambda e: self.edit_step())
         ar = tk.Frame(sq, bg=self.BG)
         ar.pack(fill="x", pady=(0, 4))
@@ -3872,7 +3962,60 @@ class App:
             r.update_idletasks()
         w = min(max(r.winfo_reqwidth(), 560), sw - 20)
         h = min(r.winfo_reqheight(), sh - 90)
-        r.geometry(f"{w}x{h}+{max(0, (sw - w) // 2)}+10")
+        if not self._fitted:
+            self._fitted = True
+            g = re.match(r"^(\d+)x(\d+)\+(-?\d+)\+(-?\d+)$",
+                         self.win_geom or "")
+            if g and not self.args.no_settings:
+                gw, gh, gx, gy = (int(v) for v in g.groups())
+                w = min(max(gw, 400), sw)
+                h = min(max(gh, 300), sh - 40)
+                x = min(max(gx, 0), sw - 120)
+                y = min(max(gy, 0), sh - 120)
+                r.geometry(f"{w}x{h}+{x}+{y}")
+            else:
+                r.geometry(f"{w}x{h}+{max(0, (sw - w) // 2)}+10")
+            if self.win_zoomed and not self.args.no_settings:
+                r.after(100, lambda: r.state("zoomed"))
+        # lists take whatever room the window gives them (stretch it!)
+        for tv in (self.stree, self.tree, self.ltree):
+            tv.configure(height=2)
+
+    # ---------------------------------------------------------- window size
+    def _is_zoomed(self):
+        try:
+            return self.root.state() == "zoomed"
+        except tk.TclError:
+            return False
+
+    def _normal_geom(self):
+        try:
+            if not self._is_zoomed() and self.root.winfo_width() > 100:
+                self.win_geom = self.root.geometry()
+        except tk.TclError:
+            pass
+        return self.win_geom
+
+    def toggle_zoom(self):
+        if self._is_zoomed():
+            self.root.state("normal")
+        else:
+            self._normal_geom()
+            self.root.state("zoomed")
+
+    def _grip_press(self, e):
+        if self._is_zoomed():
+            self.root.state("normal")
+            self.root.update_idletasks()
+        self._g0 = (e.y_root, self.root.winfo_width(),
+                    self.root.winfo_height())
+
+    def _grip_move(self, e):
+        y0, w0, h0 = getattr(self, "_g0", (e.y_root, self.root.winfo_width(),
+                                          self.root.winfo_height()))
+        room = self.root.winfo_screenheight() - self.root.winfo_y() - 30
+        nh = int(min(max(h0 + e.y_root - y0, 360), room))
+        self.root.geometry(f"{w0}x{nh}")
 
     def mode(self):
         if self.args.mode:
@@ -5550,6 +5693,12 @@ class App:
 
     def close(self):
         self.stop.set()
+        if self.args.log_geometry:
+            self.log(f"geom_end {self.root.geometry()}")
+            if self.logfile:
+                self.logfile.write(f"{time.time():.3f} geom_end "
+                                   f"{self.root.geometry()}\n")
+                self.logfile.flush()
         self._save_settings()
         try:
             self.listener.stop()
@@ -5578,6 +5727,8 @@ def main():
     p.add_argument("--record-test", action="store_true")
     p.add_argument("--record-out", default="")
     p.add_argument("--list-profiles", action="store_true")
+    p.add_argument("--zoom", action="store_true")
+    p.add_argument("--log-geometry", action="store_true")
     p.add_argument("--pause-at", type=float, default=0)
     p.add_argument("--pause-for", type=float, default=0)
     p.add_argument("--ui-size", choices=list(SIZES), default=None)
