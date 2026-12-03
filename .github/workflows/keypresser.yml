@@ -827,7 +827,7 @@ jobs:
           Remove-Item "$d\keypresser_settings.json" -ErrorAction SilentlyContinue
           Remove-Item a.txt, b.txt -ErrorAction SilentlyContinue
           $p = Start-Process "$d\KeyPresser.exe" -ArgumentList "--log-geometry --quit-soon 11 --log $pwd\a.txt" -PassThru
-          for ($i = 0; $i -lt 30 -and -not (Select-String -Path a.txt -Pattern " grip " -Quiet -ErrorAction SilentlyContinue); $i++) { Start-Sleep -Milliseconds 300 }
+          for ($i = 0; $i -lt 30 -and -not ((Test-Path a.txt) -and (Select-String -Path a.txt -Pattern " grip " -Quiet)); $i++) { Start-Sleep -Milliseconds 300 }
           $line = (Get-Content a.txt | Select-String " grip ").Line
           "start: $line"
           $parts = $line.Split(' '); $gx = [int]$parts[4]; $gy = [int]$parts[5]
