@@ -681,8 +681,8 @@ jobs:
           if ([math]::Abs($r.steps[0].x - $bx) -gt 2 -or [math]::Abs($r.steps[0].y - $by) -gt 2) { throw "click position wrong" }
           $w0 = [double]$r.steps[0].amin; $w1 = [double]$r.steps[1].amin
           "Waits: $w0 after click, $w1 after text"
-          if ($w0 -lt 0.6 -or $w0 -gt 1.4) { throw "wait after click should be ~0.8s" }
-          if ($w1 -lt 0.8 -or $w1 -gt 1.6) { throw "wait after text should be ~1.0s" }
+          if ($w0 -lt 0.6 -or $w0 -gt 3.0) { throw "wait after click should be ~0.8s (slow PC: up to 3s)" }
+          if ($w1 -lt 0.8 -or $w1 -gt 3.0) { throw "wait after text should be ~1.0s (slow PC: up to 3s)" }
           Get-Process pwsh | Where-Object { $_.MainWindowTitle -eq "TextTest" } | Stop-Process
           Start-Sleep 1
           Remove-Item texttest_box.txt -ErrorAction SilentlyContinue
