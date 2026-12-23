@@ -809,6 +809,22 @@ jobs:
           $bmp.Save("$pwd\kp_step_link_profile.png")
           $p | Stop-Process
 
+      - name: Screenshot Gmail search builder
+        shell: pwsh
+        run: |
+          Add-Type -AssemblyName System.Drawing
+          $u = "https://mail.google.com/mail/u/1/#search/in%3Aspam+%7Bfinastrahub.co+abc.com%7D"
+          $steps = @(@{type="link"; name="gmail spam"; url=$u; amin=5; amax=5})
+          @{loops=1; steps=$steps} | ConvertTo-Json -Depth 5 | Set-Content seq_gm.json -Encoding utf8
+          $p = Start-Process dist\KeyPresser\KeyPresser.exe -ArgumentList "--no-settings --seq-file $pwd\seq_gm.json --open-step-editor 0 --open-gmail" -PassThru
+          Start-Sleep 8
+          $bmp = New-Object System.Drawing.Bitmap 1024, 768
+          [System.Drawing.Graphics]::FromImage($bmp).CopyFromScreen(0, 0, 0, 0, [System.Drawing.Size]::new(1024, 768))
+          $bmp.Save("$pwd\kp_gmail_search.png")
+          if ($p.HasExited) { throw "KeyPresser closed (crash?)" }
+          $p | Stop-Process
+          "GMAIL SCREEN OK"
+
       - name: Test stretchable list (drag bar, remembered size, full screen)
         shell: pwsh
         run: |
@@ -928,6 +944,7 @@ jobs:
             kp_recording.png
             kp_step_count.png
             kp_fullscreen_list.png
+            kp_gmail_search.png
             kp_step_link_profile.png
             kp_chrome_profile.png
             kp_size_small.png

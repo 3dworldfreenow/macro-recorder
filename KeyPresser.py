@@ -170,6 +170,87 @@ def span(a, b):
     return fmt(a) if a == b else f"{fmt(a)}-{fmt(b)}"
 
 
+
+# ------------------------------------------------------------ Gmail search
+GMAIL_FOLDERS = {"Spam": "in:spam", "Inbox": "in:inbox",
+                 "All mail": "", "Everywhere": "in:anywhere"}
+
+
+def _gmail_words(text):
+    """One word / domain per line (commas also split)."""
+    out = []
+    for part in re.split(r"[\n,;]+", text or ""):
+        w = part.strip()
+        if w and w not in out:
+            out.append(w)
+    return out
+
+
+def gmail_query(words, folder="Spam", any_word=True, sender=False,
+                days=0):
+    ws = [f'"{w}"' if " " in w else w for w in words]
+    parts = []
+    if GMAIL_FOLDERS.get(folder):
+        parts.append(GMAIL_FOLDERS[folder])
+    if ws:
+        if sender:
+            parts.append("from:" + ("{" + " ".join(ws) + "}"
+                                    if len(ws) > 1 else ws[0]))
+        elif len(ws) > 1 and any_word:
+            parts.append("{" + " ".join(ws) + "}")
+        else:
+            parts.extend(ws)
+    if days:
+        parts.append(f"newer_than:{int(days)}d")
+    return " ".join(parts)
+
+
+def gmail_url(query, account="0"):
+    from urllib.parse import quote_plus
+    account = (account or "0").strip()
+    q = "#search/" + quote_plus(query, safe="") if query else "#inbox"
+    if "@" in account:
+        return ("https://mail.google.com/mail/u/?authuser="
+                + quote_plus(account, safe="@") + q)
+    return f"https://mail.google.com/mail/u/{int(account or 0)}/{q}"
+
+
+def parse_gmail_url(url):
+    """Best effort: turn a Gmail search link back into the form fields."""
+    from urllib.parse import unquote_plus
+    r = {"account": "0", "folder": "All mail", "words": [], "any": True,
+         "sender": False, "days": 0}
+    if "mail.google.com" not in (url or ""):
+        return None
+    m = re.search(r"/mail/u/(\d+)", url)
+    if m:
+        r["account"] = m.group(1)
+    m = re.search(r"authuser=([^&#]+)", url)
+    if m:
+        r["account"] = unquote_plus(m.group(1))
+    m = re.search(r"#search/(.*)$", url)
+    q = unquote_plus(m.group(1)) if m else ""
+    for name, op in GMAIL_FOLDERS.items():
+        if op and re.search(r"(^|\s)" + re.escape(op) + r"(\s|$)", q):
+            r["folder"] = name
+            q = re.sub(r"(^|\s)" + re.escape(op) + r"(?=\s|$)", " ", q)
+    m = re.search(r"newer_than:(\d+)d", q)
+    if m:
+        r["days"] = int(m.group(1))
+        q = q.replace(m.group(0), " ")
+    if q.strip().startswith("from:"):
+        r["sender"] = True
+        q = q.strip()[5:]
+    q = q.strip()
+    if q.startswith("{") and q.endswith("}"):
+        q = q[1:-1]
+    elif q.startswith("(") and q.endswith(")"):
+        q = q[1:-1].replace(" OR ", " ")
+    elif q:
+        r["any"] = len(q.split()) <= 1
+    r["words"] = [a or b for a, b in re.findall(r'"([^"]+)"|(\S+)', q)]
+    return r
+
 def fix_url(url):
     url = (url or "").strip()
     if url and "://" not in url and not url.lower().startswith(
@@ -1651,8 +1732,140 @@ class Dialog(tk.Toplevel):
                     lambda: (e.focus_set(), open_touch_keyboard())
                     ).pack(side="left", padx=(0, 6))
         soft_button(b, "✖ Clear", lambda: var.set("")).pack(side="left")
+
+        def gmail():
+            res = GmailDialog(self, var.get()).run()
+            if res:
+                var.set(res)
+
+        big_button(b, "✉  Gmail search", gmail, bg="#c62828",
+                   abg="#b71c1c", size=11, pady=6
+                   ).pack(side="right")
+        self._gmail_open = gmail
         return r
 
+
+
+class GmailDialog(Dialog):
+    """Build a Gmail search link: words / domains, account, folder."""
+
+    def __init__(self, parent, url=""):
+        super().__init__(parent, "Gmail search")
+        old = parse_gmail_url(url) or {"account": "0", "folder": "Spam",
+                                       "words": [], "any": True,
+                                       "sender": False, "days": 0}
+        acc = str(old["account"])
+        self.acc = tk.StringVar(value=f"u/{acc}" if acc.isdigit()
+                                and int(acc) <= 4 else "Email")
+        self.email = tk.StringVar(value=acc if "@" in acc else "")
+        self.folder = tk.StringVar(value=old["folder"])
+        self.match = tk.StringVar(value="Any of them (OR)" if old["any"]
+                                  else "All of them (AND)")
+        self.where = tk.StringVar(value="Sender only (from:)"
+                                  if old["sender"] else "Anywhere in mail")
+        self.days = tk.StringVar(value=str(old["days"]))
+        b = self.body
+        self.label(b, "Gmail account:").pack(anchor="w")
+        Choice(b, self.acc, ["u/0", "u/1", "u/2", "u/3", "u/4", "Email"],
+               cols=6, size=11).pack(fill="x", pady=(2, 2))
+        self.erow = tk.Frame(b, bg=self.BG)
+        self.label(self.erow, "Email:  ").pack(side="left")
+        ee = tk.Entry(self.erow, textvariable=self.email,
+                      font=(FONT, sz(13)), relief="solid", bd=1)
+        ee.pack(side="left", fill="x", expand=True, ipady=sz(5))
+        soft_button(self.erow, "⌨", lambda: (ee.focus_set(),
+                                             open_touch_keyboard()),
+                    size=12, padx=10, pady=3).pack(side="left", padx=(6, 0))
+        self.ehint = tk.Label(b, text="u/0 = first account signed in, u/1 = "
+                              "second …   Email = always the same account.",
+                              bg=self.BG, fg="#666", font=(FONT, sz(10)))
+        self.ehint.pack(anchor="w", pady=(0, 8))
+        self.label(b, "Look in folder:").pack(anchor="w")
+        Choice(b, self.folder, list(GMAIL_FOLDERS), cols=4, size=11
+               ).pack(fill="x", pady=(2, 8))
+        self.label(b, "Words or domains (one per line):").pack(anchor="w")
+        tf = tk.Frame(b, bg=self.BG)
+        tf.pack(fill="x", pady=(2, 2))
+        self.text = tk.Text(tf, height=5, width=36, font=(FONT, sz(13)),
+                            relief="solid", bd=1, wrap="word")
+        self.text.pack(side="left", fill="x", expand=True)
+        self.text.insert("1.0", "\n".join(old["words"]))
+        side = tk.Frame(tf, bg=self.BG)
+        side.pack(side="left", fill="y", padx=(6, 0))
+        soft_button(side, "⌨", lambda: (self.text.focus_set(),
+                                        open_touch_keyboard()),
+                    size=12, padx=10, pady=3).pack(fill="x")
+
+        def paste():
+            try:
+                self.text.insert("insert", self.clipboard_get())
+            except Exception:
+                pass
+            self.update_preview()
+
+        soft_button(side, "📋", paste, size=12, padx=10, pady=3
+                    ).pack(fill="x", pady=4)
+        soft_button(side, "✖", lambda: (self.text.delete("1.0", "end"),
+                                        self.update_preview()),
+                    size=12, padx=10, pady=3).pack(fill="x")
+        tk.Label(b, text='Example:  finastrahub.co   or   "free offer"',
+                 bg=self.BG, fg="#666", font=(FONT, sz(10))
+                 ).pack(anchor="w", pady=(0, 8))
+        self.label(b, "Find mail that has:").pack(anchor="w")
+        Choice(b, self.match, ["Any of them (OR)", "All of them (AND)"],
+               cols=2, size=11).pack(fill="x", pady=(2, 6))
+        self.label(b, "Search in:").pack(anchor="w")
+        Choice(b, self.where, ["Anywhere in mail", "Sender only (from:)"],
+               cols=2, size=11).pack(fill="x", pady=(2, 6))
+        dr = tk.Frame(b, bg=self.BG)
+        dr.pack(anchor="w", pady=(2, 8))
+        self.label(dr, "Only mail from last  ").pack(side="left")
+        NumField(dr, self.days, step=1, width=4).pack(side="left")
+        tk.Label(dr, text="  days  (0 = any time)", bg=self.BG,
+                 font=(FONT, sz(11))).pack(side="left")
+        self.label(b, "Gmail search:").pack(anchor="w")
+        self.qlab = tk.Label(b, text="", bg="#fff8e1", fg="#333", anchor="w",
+                             justify="left", font=("Consolas", sz(12)),
+                             padx=8, pady=6, wraplength=sz(560))
+        self.qlab.pack(fill="x", pady=(2, 4))
+        self.ulab = tk.Label(b, text="", bg=self.BG, fg="#06c", anchor="w",
+                             justify="left", font=(FONT, sz(9)),
+                             wraplength=sz(560))
+        self.ulab.pack(fill="x")
+        soft_button(b, "▶ Test open now", lambda: open_link(self.build()[1], {})
+                    ).pack(anchor="w", pady=(6, 0))
+        for v in (self.acc, self.email, self.folder, self.match, self.where,
+                  self.days):
+            v.trace_add("write", lambda *a: self.update_preview())
+        self.text.bind("<KeyRelease>", lambda e: self.update_preview())
+        self.update_preview()
+        self.footer()
+
+    def build(self):
+        words = _gmail_words(self.text.get("1.0", "end"))
+        try:
+            days = max(0, int(float(self.days.get() or 0)))
+        except ValueError:
+            days = 0
+        q = gmail_query(words, self.folder.get(),
+                        self.match.get().startswith("Any"),
+                        self.where.get().startswith("Sender"), days)
+        acc = (self.email.get().strip() if self.acc.get() == "Email"
+               else self.acc.get()[2:])
+        return q, gmail_url(q, acc or "0")
+
+    def update_preview(self):
+        if self.acc.get() == "Email":
+            self.erow.pack(fill="x", pady=(2, 2), before=self.ehint)
+        else:
+            self.erow.pack_forget()
+        q, u = self.build()
+        self.qlab.config(text=q or "(nothing yet: type some words)")
+        self.ulab.config(text=u)
+
+    def ok(self):
+        self.result = self.build()[1]
+        self.destroy()
 
 class ChoicePicker(Dialog):
     """Tap one of a list of names."""
@@ -3515,6 +3728,14 @@ class App:
             root.after(800, self.open_seq_list)
         if args.open_step_editor is not None:
             root.after(800, lambda: self.edit_step(args.open_step_editor))
+        if args.open_gmail:
+            def _og():
+                for w in root.winfo_children():
+                    if hasattr(w, "_gmail_open"):
+                        w._gmail_open()
+                        return
+                root.after(500, _og)
+            root.after(1800, _og)
 
     # ---------------------------------------------------------- settings
     def _load_settings(self):
@@ -5751,6 +5972,7 @@ def main():
     p.add_argument("--link", action="append", help="URL or URL|MIN|MAX")
     p.add_argument("--open-picker", action="store_true")
     p.add_argument("--open-step-editor", type=int, default=None)
+    p.add_argument("--open-gmail", action="store_true")
     p.add_argument("--quit-after-pick", action="store_true")
     p.add_argument("--tab", default="")
     p.add_argument("--run-for", type=float, default=0)
