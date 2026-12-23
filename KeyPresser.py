@@ -110,6 +110,8 @@ def new_project_data():
 KEYS = {
     "Right Arrow (next)": (Key.right,),
     "Left Arrow (back)": (Key.left,),
+    "Alt+Left (browser back)": (Key.alt, Key.left),
+    "Esc": (Key.esc,),
     "Down Arrow": (Key.down,),
     "Up Arrow": (Key.up,),
     "Enter": (Key.enter,),
@@ -1004,6 +1006,9 @@ def _find_raw(method, mode, kw, area, whole):
     return [], "", "; ".join(errs)
 
 
+PICKED = {}     # Find "Random": spots already clicked this loop
+
+
 def choose_target(matches, st, anchors=()):
     """Sort matches top-to-bottom, left-to-right and pick one."""
     ms = sorted(matches, key=lambda m: (round(m["rect"][1] / 12),
@@ -1016,6 +1021,18 @@ def choose_target(matches, st, anchors=()):
         return (l + r) / 2, (t + b) / 2
 
     which = st.get("which", "first")
+    if which == "random":
+        # a random one you did not click yet in this loop
+        done = PICKED.setdefault(id(st), [])
+        fresh = [m for m in ms
+                 if all(abs(ctr(m)[0] - x) > 12 or abs(ctr(m)[1] - y) > 12
+                        for x, y in done)]
+        if not fresh:
+            done.clear()
+            fresh = ms
+        m = random.choice(fresh)
+        done.append(ctr(m))
+        return m, ms
     if which == "last":
         return ms[-1], ms
     if which == "number":
@@ -1959,7 +1976,8 @@ class StepDialog(Dialog):
         self.f_whole = tk.BooleanVar(value=s.get("whole", True))
         self.f_which = tk.StringVar(value={
             "last": "Last", "number": "Number", "nearest": "Nearest to spot",
-            "next to word": "Next to word"}.get(s.get("which"), "First"))
+            "next to word": "Next to word",
+            "random": "Random (new each time)"}.get(s.get("which"), "First"))
         self.f_n = tk.StringVar(value=str(s.get("n", 1)))
         self.nx = tk.StringVar(value=str(s.get("nx", 0)))
         self.ny = tk.StringVar(value=str(s.get("ny", 0)))
@@ -2208,7 +2226,8 @@ class StepDialog(Dialog):
                cols=3, size=11).pack(fill="x", pady=(2, 4))
         self.label(fa, "If it finds more than one, click:").pack(anchor="w")
         Choice(fa, self.f_which, ["First", "Last", "Number",
-                                  "Nearest to spot", "Next to word"],
+                                  "Nearest to spot", "Next to word",
+                                  "Random (new each time)"],
                cols=3, size=11).pack(fill="x", pady=(2, 2))
         self.f_num_row = tk.Frame(fa, bg=self.BG)
         self.label(self.f_num_row, "   number (from top, left to right): ",
@@ -2581,7 +2600,8 @@ class StepDialog(Dialog):
                                                        "auto"),
                 "which": {"Last": "last", "Number": "number",
                           "Nearest to spot": "nearest",
-                          "Next to word": "next to word"}.get(
+                          "Next to word": "next to word",
+                          "Random (new each time)": "random"}.get(
                     self.f_which.get(), "first"),
                 "n": max(1, int(fnum(self.f_n.get(), 1))),
                 "nx": int(fnum(self.nx.get())), "ny": int(fnum(self.ny.get())),
@@ -5322,6 +5342,7 @@ class App:
                     break      # only "once" steps: nothing left to repeat
                 loop += 1
                 ctx["loop"] = loop
+                PICKED.clear()
                 ctx["total"] = "∞" if loops == 0 else loops
                 sig = self.exec_steps(steps, ctx, "")
                 if isinstance(sig, tuple):           # ("seq", index)
@@ -5474,6 +5495,7 @@ class App:
             if self.stop.is_set():
                 break
             ctx["loop"], ctx["total"] = lp, loops
+            PICKED.clear()
             sig = self.exec_steps(sq["steps"], ctx, "")
             if sig == "nextloop":
                 sig = None

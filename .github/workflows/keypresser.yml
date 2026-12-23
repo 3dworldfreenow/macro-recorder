@@ -604,6 +604,28 @@ jobs:
           if ($order -ne "1:found,2:found,3:found,4:found,5:notfound,7:found") { throw "wrong step order" }
           "FIND TEST PASSED"
 
+      - name: Test Find Random (Count -> Group x round(N*40/100+1) -> random new each time)
+        shell: pwsh
+        run: |
+          Get-Process pwsh -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowTitle -eq "FindTest" } | Stop-Process -ErrorAction SilentlyContinue
+          Remove-Item findtest_clicks.txt -ErrorAction SilentlyContinue
+          Start-Process pwsh -ArgumentList "-NoProfile -File tests\findtest.ps1" -WorkingDirectory $pwd
+          Start-Sleep 7
+          (New-Object -ComObject WScript.Shell).AppActivate("FindTest") | Out-Null
+          $c = (Get-Content findtest_pos.txt).Split(' '); $cx=[int]$c[0]; $cy=[int]$c[1]
+          $cnt = @{type="count"; by="count"; keyword="Accept"; fmode="equals"; method="uia"; save_as="N"; use="save"; op="any"; num=0; on_yes="Continue"; on_no="Stop"; whole=$false; x=$cx; y=$cy; aw=480; ah=320; amin=0.2; amax=0.2}
+          $fnd = @{type="find"; keyword="Accept"; fmode="equals"; whole=$false; x=$cx; y=$cy; aw=480; ah=320; method="uia"; which="random"; button="Left"; dx=0; dy=0; on_yes="Continue"; on_no="Stop"; amin=0.3; amax=0.3}
+          $steps = @($cnt, @{type="group"; name="open some"; times=1; times_expr="round(N*40/100)+1"; tmin=0.1; tmax=0.1; amin=0.2; amax=0.2; steps=@($fnd)})
+          @{loops=3; steps=$steps} | ConvertTo-Json -Depth 8 | Set-Content seq_rand.json -Encoding utf8
+          $a = "--mode sequence --seq-file $pwd\seq_rand.json --start --no-settings --delay 1 --quit-when-done --log $pwd\rand_log.txt"
+          Start-Process dist\KeyPresser\KeyPresser.exe -ArgumentList $a -PassThru | Wait-Process -Timeout 120 -ErrorAction SilentlyContinue
+          Get-Content rand_log.txt | Select-String "times"
+          $cl = @(Get-Content findtest_clicks.txt)
+          "Clicked: $($cl -join ',')"
+          if ($cl.Count -ne 6) { throw "should click 2 per loop x 3 loops = 6 (got $($cl.Count))" }
+          for ($i = 0; $i -lt 6; $i += 2) { if ($cl[$i] -eq $cl[$i+1]) { throw "same button twice in one loop" } }
+          "FIND RANDOM TEST PASSED"
+
       - name: Test Draw box (drag 300,300 -> 500,420)
         shell: pwsh
         run: |
