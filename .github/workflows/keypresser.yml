@@ -831,6 +831,44 @@ jobs:
           $bmp.Save("$pwd\kp_step_link_profile.png")
           $p | Stop-Process
 
+      - name: Test project chain (A done -> open project B and start)
+        shell: pwsh
+        run: |
+          Add-Type -AssemblyName System.Drawing
+          $d = "dist\KeyPresser"
+          Remove-Item "$d\projects" -Recurse -ErrorAction SilentlyContinue
+          Remove-Item "$d\keypresser_settings.json" -ErrorAction SilentlyContinue
+          New-Item -ItemType Directory -Force "$d\projects" | Out-Null
+          $ka = @{type="key"; key="Right Arrow (next)"; name="A key"; amin=0.3; amax=0.3}
+          $kb = @{type="key"; key="Right Arrow (next)"; name="B key"; amin=0.3; amax=0.3}
+          @{cur=0; seqs=@(@{name="A main"; loops="2"; then="project"; then_project="Chain B"; steps=@($ka)})} | ConvertTo-Json -Depth 8 | Set-Content "$d\projects\Chain A.json" -Encoding utf8
+          @{cur=0; seqs=@(@{name="B main"; loops="1"; steps=@($kb)})} | ConvertTo-Json -Depth 8 | Set-Content "$d\projects\Chain B.json" -Encoding utf8
+          $a = "--project ""Chain A"" --mode sequence --start --delay 1 --quit-when-done --log $pwd\chain_log.txt"
+          Start-Process "$d\KeyPresser.exe" -ArgumentList $a -PassThru | Wait-Process -Timeout 60 -ErrorAction SilentlyContinue
+          "--- log"; Get-Content chain_log.txt
+          $L = Get-Content chain_log.txt
+          $keys = @($L | Select-String " key ")
+          if ($keys.Count -ne 3) { throw "expected 2 key presses in A + 1 in B = 3, got $($keys.Count)" }
+          $iNext = ($L | Select-String "project next Chain B").LineNumber
+          $iOpen = ($L | Select-String "project opened Chain B").LineNumber
+          if (-not $iNext -or -not $iOpen) { throw "project B was not opened" }
+          if ($keys[2].LineNumber -lt $iOpen) { throw "3rd key should come after B opened" }
+          "PROJECT CHAIN TEST PASSED"
+          $p = Start-Process "$d\KeyPresser.exe" -ArgumentList "--project ""Chain A""" -PassThru
+          Start-Sleep 6
+          $bmp = New-Object System.Drawing.Bitmap 1024, 768
+          [System.Drawing.Graphics]::FromImage($bmp).CopyFromScreen(0, 0, 0, 0, [System.Drawing.Size]::new(1024, 768))
+          $bmp.Save("$pwd\kp_open_project.png")
+          $p | Stop-Process
+          $p = Start-Process "$d\KeyPresser.exe" -ArgumentList "--project ""Chain A"" --open-seq-list" -PassThru
+          Start-Sleep 6
+          $bmp = New-Object System.Drawing.Bitmap 1024, 768
+          [System.Drawing.Graphics]::FromImage($bmp).CopyFromScreen(0, 0, 0, 0, [System.Drawing.Size]::new(1024, 768))
+          $bmp.Save("$pwd\kp_seq_list_projects.png")
+          $p | Stop-Process
+          Remove-Item "$d\projects" -Recurse -ErrorAction SilentlyContinue
+          Remove-Item "$d\keypresser_settings.json" -ErrorAction SilentlyContinue
+
       - name: Test Group for each account (Chrome profiles + Gmail u/N)
         shell: pwsh
         run: |
@@ -1007,6 +1045,8 @@ jobs:
             kp_gmail_search.png
             kp_group_accounts.png
             kp_new_look.png
+            kp_open_project.png
+            kp_seq_list_projects.png
             kp_step_link_profile.png
             kp_chrome_profile.png
             kp_size_small.png

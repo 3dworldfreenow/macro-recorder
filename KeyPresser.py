@@ -1374,7 +1374,7 @@ def number_from(st, text):
 
 ACTIONS = ["Continue", "Go to step", "Next loop", "Stop", "Next sequence",
            "Go to sequence", "Run sequence & return"]
-WHEN_DONE = ["Stop", "Next sequence", "Go to sequence"]
+WHEN_DONE = ["Stop", "Next sequence", "Go to sequence", "Open project"]
 
 
 def rule_text(st):
@@ -3409,7 +3409,10 @@ class SeqListDialog(Dialog):
                                       ("💾 Export all", self.export_all),
                                       ("📥 Import", self.import_file),
                                       ("📋 Copy all", self.copy_all),
-                                      ("📋 Paste", self.paste_all))):
+                                      ("📋 Paste", self.paste_all),
+                                      ("📤 Send to project", self.send_to),
+                                      ("📥 Get from project", self.get_from),
+                                      ("📁 Projects…", self.goto_projects))):
             soft_button(g, t, cmd).grid(row=i // 3, column=i % 3,
                                         sticky="ew", padx=3, pady=3)
         for c in range(3):
@@ -3437,7 +3440,8 @@ class SeqListDialog(Dialog):
             self.tv.insert("", "end", iid=str(i), values=(
                 i + 1, ("▶ " if i == self.app.cur else "") + sq["name"],
                 len(sq["steps"]), "forever" if lp == 0 else f"{lp} times",
-                {"next": "→ next", "goto": f"→ {sq.get('then_seq', '?')}"}.get(
+                {"next": "→ next", "goto": f"→ {sq.get('then_seq', '?')}",
+                 "project": f"→ 📁 {sq.get('then_project', '?')}"}.get(
                     sq.get("then"), "stop")))
         if select is not None and 0 <= select < len(self.app.seqs):
             self.tv.selection_set(str(select))
@@ -3596,6 +3600,88 @@ class SeqListDialog(Dialog):
             except Exception as e:
                 self.info.config(text=f"✖ Could not import: {e}", fg=RED)
 
+    def _pick_project(self, title, text):
+        names = [n for n in list_projects() if n != self.app.project]
+        if not names:
+            self.info.config(text="✖ There is no other project yet - make "
+                                  "one with 📁 Projects… → New", fg=RED)
+            return None
+        return ChoicePicker(self, title, text, names).run()
+
+    def send_to(self):
+        """Copy this sequence (or all) into another project's file."""
+        i = self.sel()
+        if i is None:
+            i = self.app.cur
+        what = ChoicePicker(self, "Send to project", "What do you want to "
+                            "copy?", [f"This one: {self.app.seqs[i]['name']}",
+                                      f"All {len(self.app.seqs)} sequences"]
+                            ).run()
+        if not what:
+            return
+        tgt = self._pick_project("Send to project", "Copy into which "
+                                 "project?")
+        if not tgt:
+            return
+        src = (self.app.seqs if what.startswith("All")
+               else [self.app.seqs[i]])
+        data = read_project(tgt) or new_project_data()
+        have = {q["name"].lower() for q in data.get("seqs", [])}
+        # an empty "Sequence 1" in a new project is replaced
+        if (len(data.get("seqs", [])) == 1 and
+                not data["seqs"][0].get("steps")):
+            data["seqs"], have = [], set()
+        rename = {}
+        new = json.loads(json.dumps(src))
+        for q in new:
+            nm, k = q["name"], 2
+            while nm.lower() in have:
+                nm, k = f"{q['name']} ({k})", k + 1
+            have.add(nm.lower())
+            rename[q["name"]] = nm
+            q["name"] = nm
+        for q in new:
+            if q.get("then_seq") in rename:
+                q["then_seq"] = rename[q["then_seq"]]
+            for st in all_steps(q["steps"]):
+                for k in ("yes_seq", "no_seq"):
+                    if st.get(k) in rename:
+                        st[k] = rename[st[k]]
+        data.setdefault("seqs", []).extend(new)
+        write_project(tgt, data)
+        self.info.config(text=f"✔ Copied {len(new)} sequence"
+                              f"{'s' if len(new) != 1 else ''} into project "
+                              f"\u201c{tgt}\u201d", fg="#059669")
+
+    def get_from(self):
+        """Copy sequences from another project into this one."""
+        src = self._pick_project("Get from project", "Copy from which "
+                                 "project?")
+        if not src:
+            return
+        seqs = (read_project(src) or {}).get("seqs", [])
+        if not seqs:
+            self.info.config(text=f"✖ \u201c{src}\u201d has no sequences",
+                             fg=RED)
+            return
+        what = ChoicePicker(self, "Get from project", f"Which from "
+                            f"\u201c{src}\u201d?",
+                            [f"All {len(seqs)} sequences"] +
+                            [q["name"] for q in seqs]).run()
+        if not what:
+            return
+        pick = (seqs if what.startswith("All ") and what not in
+                [q["name"] for q in seqs]
+                else [q for q in seqs if q["name"] == what])
+        k = self._add_seqs(json.loads(json.dumps(pick)))
+        self.info.config(text=f"✔ Copied {k} sequence{'s' if k != 1 else ''}"
+                              f" from \u201c{src}\u201d", fg="#059669")
+
+    def goto_projects(self):
+        self.result = None
+        self.destroy()
+        self.app.root.after(100, self.app.open_projects)
+
     def copy_all(self):
         self.clipboard_clear()
         self.clipboard_append(json.dumps(self._all_data(),
@@ -3715,6 +3801,17 @@ class ProjectsDialog(Dialog):
             return
         name = self.unique(name)
         os.replace(project_path(old), project_path(name))
+        for other in list_projects():           # keep "Open project" links
+            d = read_project(other)
+            hit = False
+            for q in (d or {}).get("seqs", []):
+                if q.get("then_project") == old:
+                    q["then_project"], hit = name, True
+            if hit:
+                write_project(other, d)
+        for q in self.app.seqs:
+            if q.get("then_project") == old:
+                q["then_project"] = name
         if old == self.app.project:
             self.app.project = name
             self.app._save_settings()
@@ -4094,8 +4191,8 @@ class App:
         if tab is not None:
             self.nb.select(tab)
 
-    def switch_project(self, name):
-        if self.running() or self.args.no_settings:
+    def switch_project(self, name, force=False):
+        if self.running() or (self.args.no_settings and not force):
             return
         self._save_settings()
         pdata = read_project(name) or new_project_data()
@@ -4109,6 +4206,25 @@ class App:
         self._rebuild(s, tab)
         self._save_settings()
         self.status.set(f"Opened project \u201c{name}\u201d")
+
+    def _chain_to(self, name):
+        """A sequence said: when done, open this project and START it."""
+        if self.running():
+            return
+        if name not in list_projects():
+            self.status.set(f"✖ Project \u201c{name}\u201d not found")
+            if self.args.quit_when_done:
+                self.close()
+            return
+        self.switch_project(name, force=True)
+        if self.project != name:
+            return
+        if hasattr(self, "nb"):
+            self.nb.select(0)                 # Sequence tab
+        if self.seqs:
+            self.switch_seq(0, save=False)    # start from its 1st sequence
+        self.log(f"project opened {name}")
+        self.start()
 
     def open_projects(self):
         if self.running():
@@ -4317,18 +4433,46 @@ class App:
         self._lbl(wd, "When finished:  ", bold=True).pack(side="left")
         cur_sq = self.seqs[self.cur]
         self.then_var = tk.StringVar(value={"next": "Next sequence",
-                                            "goto": "Go to sequence"}.get(
+                                            "goto": "Go to sequence",
+                                            "project": "Open project"}.get(
             cur_sq.get("then"), "Stop"))
         self.then_seq = tk.StringVar(value=cur_sq.get("then_seq", ""))
-        Choice(wd, self.then_var, WHEN_DONE, cols=3, size=11
+        self.then_proj = tk.StringVar(value=cur_sq.get("then_project", ""))
+        Choice(wd, self.then_var, WHEN_DONE, cols=4, size=10
                ).pack(side="left", fill="x", expand=True)
         self.then_row = tk.Frame(low, bg=self.BG)
         self._lbl(self.then_row, "   then run:  ").pack(side="left")
         seq_chooser(self.then_row, self.then_seq,
                     lambda: [q["name"] for q in self.seqs], self.root
                     ).pack(side="left", fill="x", expand=True)
+        self.proj_row = tk.Frame(low, bg=self.BG)
+        self._lbl(self.proj_row, "   then open project:  ").pack(side="left")
+        pb = soft_button(self.proj_row, "", None, size=12)
+
+        def _pdraw(*a):
+            pb.config(text=f"📁  {self.then_proj.get() or '(choose)'}   ▾")
+
+        def _ppick():
+            names = [n for n in list_projects() if n != self.project]
+            if not names:
+                messagebox.showinfo("Open project", "Make another project "
+                                    "first (📁 at the top → New).",
+                                    parent=self.root)
+                return
+            r = ChoicePicker(self.root, "Open project",
+                             "When this sequence is done, open:",
+                             names, self.then_proj.get()).run()
+            if r:
+                self.then_proj.set(r)
+        pb.config(command=_ppick)
+        self.then_proj.trace_add("write", _pdraw)
+        _pdraw()
+        pb.pack(side="left", fill="x", expand=True)
+        self._lbl(self.proj_row, "  and START it", fg="#059669"
+                  ).pack(side="left")
         self.then_var.trace_add("write", lambda *a: self._then_changed())
         self.then_seq.trace_add("write", lambda *a: self._then_changed())
+        self.then_proj.trace_add("write", lambda *a: self._then_changed())
         self._then_changed(save=False)
 
         # ---------------- Key timer tab
@@ -4636,13 +4780,19 @@ class App:
             return
         sq = self.seqs[self.cur]
         sq["then"] = {"Next sequence": "next",
-                      "Go to sequence": "goto"}.get(self.then_var.get(),
-                                                    "stop")
+                      "Go to sequence": "goto",
+                      "Open project": "project"}.get(self.then_var.get(),
+                                                     "stop")
         sq["then_seq"] = self.then_seq.get()
+        sq["then_project"] = self.then_proj.get()
         if sq["then"] == "goto":
             self.then_row.pack(fill="x", pady=(4, 0))
         else:
             self.then_row.pack_forget()
+        if sq["then"] == "project":
+            self.proj_row.pack(fill="x", pady=(4, 0))
+        else:
+            self.proj_row.pack_forget()
         if save:
             self._save_settings()
 
@@ -4656,9 +4806,11 @@ class App:
         if hasattr(self, "then_var"):
             self._switching = True
             self.then_var.set({"next": "Next sequence",
-                               "goto": "Go to sequence"}.get(
+                               "goto": "Go to sequence",
+                               "project": "Open project"}.get(
                 self.seqs[i].get("then"), "Stop"))
             self.then_seq.set(self.seqs[i].get("then_seq", ""))
+            self.then_proj.set(self.seqs[i].get("then_project", ""))
             self._switching = False
             self._then_changed(save=False)
         if hasattr(self, "stree"):
@@ -5633,6 +5785,12 @@ class App:
                         ctx["stop_reason"] = ("last sequence" if then ==
                                               "next" else "sequence not found")
                         break
+                elif then == "project" and sq.get("then_project") \
+                        and not test:
+                    ctx["next_project"] = sq["then_project"]
+                    ctx["stop_reason"] = ("opening project "
+                                          f"\u201c{sq['then_project']}\u201d")
+                    break
                 else:
                     break
             if test:
@@ -5645,6 +5803,9 @@ class App:
             done += f", {n['paste']} pastes"
         if ctx["stop_reason"] and not test:
             done += f" ({ctx['stop_reason']})"
+        if ctx.get("next_project") and not self.stop.is_set():
+            self.log(f"project next {ctx['next_project']}")
+            self.q.put(("chain", ctx["next_project"]))
         self.q.put(("finished", ("Stopped · " if self.stop.is_set()
                                  else "Done · ") + done))
 
@@ -6244,6 +6405,8 @@ class App:
                         self.logfile.flush()
                 elif msg == "pause":
                     self.toggle_pause()
+                elif msg == "chain":
+                    self._chain = val
                 elif msg == "finished":
                     self.pause.clear()
                     self.pause_btn.pack_forget()
@@ -6251,6 +6414,13 @@ class App:
                     self.status.set(val)
                     self._update_start_text()
                     self.start_btn.config(bg=GREEN, activebackground=GREEN_A)
+                    nxt, self._chain = getattr(self, "_chain", None), None
+                    if nxt:
+                        self.status.set(f"{val}  →  opening project "
+                                        f"\u201c{nxt}\u201d…")
+                        self.root.after(1500, lambda n=nxt:
+                                        self._chain_to(n))
+                        continue
                     if self.args.quit_when_done:
                         self.close()
                         return
