@@ -992,7 +992,7 @@ jobs:
         shell: pwsh
         run: |
           Add-Type -AssemblyName System.Drawing
-          $u = "https://mail.google.com/mail/u/1/#search/in%3Aspam+%7Bfinastrahub.co+abc.com%7D"
+          $u = "https://mail.google.com/mail/u/1/#search/in%3Ainbox+category%3Apromotions+is%3Aunread+%7Bfinastrahub.co+abc.com%7D"
           $steps = @(@{type="link"; name="gmail spam"; url=$u; amin=5; amax=5})
           @{loops=1; steps=$steps} | ConvertTo-Json -Depth 5 | Set-Content seq_gm.json -Encoding utf8
           $p = Start-Process dist\KeyPresser\KeyPresser.exe -ArgumentList "--no-settings --seq-file $pwd\seq_gm.json --open-step-editor 0 --open-gmail" -PassThru

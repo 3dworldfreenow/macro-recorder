@@ -231,7 +231,15 @@ def span(a, b):
 
 # ------------------------------------------------------------ Gmail search
 GMAIL_FOLDERS = {"Spam": "in:spam", "Inbox": "in:inbox",
-                 "All mail": "", "Everywhere": "in:anywhere"}
+                 "All mail": "", "Everywhere": "in:anywhere",
+                 "Sent": "in:sent", "Trash": "in:trash"}
+GMAIL_CATS = {"Any tab": "", "Primary": "category:primary",
+              "Promotions": "category:promotions",
+              "Social": "category:social", "Updates": "category:updates",
+              "Forums": "category:forums"}
+GMAIL_FLAGS = {"Unread": "is:unread", "Read": "is:read",
+               "Starred": "is:starred", "Important": "is:important",
+               "Has attachment": "has:attachment"}
 
 
 def _gmail_words(text):
@@ -245,11 +253,16 @@ def _gmail_words(text):
 
 
 def gmail_query(words, folder="Spam", any_word=True, sender=False,
-                days=0):
+                days=0, cat="Any tab", flags=()):
     ws = [f'"{w}"' if " " in w else w for w in words]
     parts = []
     if GMAIL_FOLDERS.get(folder):
         parts.append(GMAIL_FOLDERS[folder])
+    if GMAIL_CATS.get(cat):
+        parts.append(GMAIL_CATS[cat])
+    for f in flags:
+        if GMAIL_FLAGS.get(f):
+            parts.append(GMAIL_FLAGS[f])
     if ws:
         if sender:
             parts.append("from:" + ("{" + " ".join(ws) + "}"
@@ -303,7 +316,7 @@ def parse_gmail_url(url):
     """Best effort: turn a Gmail search link back into the form fields."""
     from urllib.parse import unquote_plus
     r = {"account": "0", "folder": "All mail", "words": [], "any": True,
-         "sender": False, "days": 0}
+         "sender": False, "days": 0, "cat": "Any tab", "flags": []}
     if "mail.google.com" not in (url or ""):
         return None
     m = re.search(r"/mail/u/(\d+)", url)
@@ -317,6 +330,14 @@ def parse_gmail_url(url):
     for name, op in GMAIL_FOLDERS.items():
         if op and re.search(r"(^|\s)" + re.escape(op) + r"(\s|$)", q):
             r["folder"] = name
+            q = re.sub(r"(^|\s)" + re.escape(op) + r"(?=\s|$)", " ", q)
+    for name, op in GMAIL_CATS.items():
+        if op and re.search(r"(^|\s)" + re.escape(op) + r"(\s|$)", q):
+            r["cat"] = name
+            q = re.sub(r"(^|\s)" + re.escape(op) + r"(?=\s|$)", " ", q)
+    for name, op in GMAIL_FLAGS.items():
+        if re.search(r"(^|\s)" + re.escape(op) + r"(\s|$)", q):
+            r["flags"].append(name)
             q = re.sub(r"(^|\s)" + re.escape(op) + r"(?=\s|$)", " ", q)
     m = re.search(r"newer_than:(\d+)d", q)
     if m:
@@ -2367,7 +2388,11 @@ class GmailDialog(Dialog):
         super().__init__(parent, "Gmail search")
         old = parse_gmail_url(url) or {"account": "0", "folder": "Spam",
                                        "words": [], "any": True,
-                                       "sender": False, "days": 0}
+                                       "sender": False, "days": 0,
+                                       "cat": "Any tab", "flags": []}
+        self.cat = tk.StringVar(value=old.get("cat", "Any tab"))
+        self.flags = {f: tk.BooleanVar(value=f in old.get("flags", []))
+                      for f in GMAIL_FLAGS}
         acc = str(old["account"])
         self.acc = tk.StringVar(value=f"u/{acc}" if acc.isdigit()
                                 and int(acc) <= 4 else "Email")
@@ -2395,8 +2420,24 @@ class GmailDialog(Dialog):
                               bg=self.BG, fg="#666", font=(FONT, sz(10)))
         self.ehint.pack(anchor="w", pady=(0, 8))
         self.label(b, "Look in folder:").pack(anchor="w")
-        Choice(b, self.folder, list(GMAIL_FOLDERS), cols=4, size=11
+        Choice(b, self.folder, list(GMAIL_FOLDERS), cols=3, size=11
                ).pack(fill="x", pady=(2, 8))
+        self.label(b, "Tab (category):").pack(anchor="w")
+        Choice(b, self.cat, list(GMAIL_CATS), cols=3, size=11
+               ).pack(fill="x", pady=(2, 8))
+        self.label(b, "Only mail that is:  (tap to turn on / off)").pack(
+            anchor="w")
+        fl = tk.Frame(b, bg=self.BG)
+        fl.pack(fill="x", pady=(2, 8))
+        self._flag_btns = {}
+        for k_, f in enumerate(GMAIL_FLAGS):
+            bt = tk.Button(fl, text=f, bd=0, relief="flat", cursor="hand2",
+                           font=(FONT, sz(11), "bold"), pady=sz(7),
+                           command=lambda f=f: self._flip(f))
+            bt.grid(row=k_ // 3, column=k_ % 3, sticky="ew", padx=2, pady=2)
+            fl.columnconfigure(k_ % 3, weight=1, uniform="f")
+            self._flag_btns[f] = bt
+        self._paint_flags()
         self.label(b, "Words or domains (one per line):").pack(anchor="w")
         tf = tk.Frame(b, bg=self.BG)
         tf.pack(fill="x", pady=(2, 2))
@@ -2449,11 +2490,27 @@ class GmailDialog(Dialog):
         soft_button(b, "▶ Test open now", lambda: open_link(self.build()[1], {})
                     ).pack(anchor="w", pady=(6, 0))
         for v in (self.acc, self.email, self.folder, self.match, self.where,
-                  self.days):
+                  self.days, self.cat):
             v.trace_add("write", lambda *a: self.update_preview())
         self.text.bind("<KeyRelease>", lambda e: self.update_preview())
         self.update_preview()
         self.footer()
+
+    def _paint_flags(self):
+        for f, bt in self._flag_btns.items():
+            on = self.flags[f].get()
+            bt.config(text=("✔ " if on else "") + f,
+                      bg=BLUE if on else "#e9edfb",
+                      fg="white" if on else "#3730a3",
+                      activebackground=BLUE if on else "#dbe2fb")
+
+    def _flip(self, f):
+        self.flags[f].set(not self.flags[f].get())
+        if f in ("Unread", "Read") and self.flags[f].get():
+            other = "Read" if f == "Unread" else "Unread"
+            self.flags[other].set(False)
+        self._paint_flags()
+        self.update_preview()
 
     def build(self):
         words = _gmail_words(self.text.get("1.0", "end"))
@@ -2463,7 +2520,9 @@ class GmailDialog(Dialog):
             days = 0
         q = gmail_query(words, self.folder.get(),
                         self.match.get().startswith("Any"),
-                        self.where.get().startswith("Sender"), days)
+                        self.where.get().startswith("Sender"), days,
+                        self.cat.get(),
+                        [f for f in GMAIL_FLAGS if self.flags[f].get()])
         acc = (self.email.get().strip() if self.acc.get() == "Email"
                else self.acc.get()[2:])
         return q, gmail_url(q, acc or "0")
