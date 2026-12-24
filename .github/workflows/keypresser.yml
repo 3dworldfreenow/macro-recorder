@@ -890,6 +890,27 @@ jobs:
           $p | Stop-Process
           "SCRIPT VIEW OK"
 
+      - name: Test Set variable (n++, n+=loop, formula, text, kept)
+        shell: pwsh
+        run: |
+          Remove-Item set_log.txt -ErrorAction SilentlyContinue
+          $s1 = @{type="set"; var="n"; op_set="+"; value="1"; amin=0; amax=0}
+          $s2 = @{type="set"; var="n"; op_set="+"; value="loop"; amin=0; amax=0}
+          $s3 = @{type="set"; var="m"; op_set="formula"; value="n*2"; amin=0; amax=0}
+          $s4 = @{type="set"; var="t"; op_set="="; value="{dom}-{n}"; amin=0; amax=0}
+          $kk = @{type="key"; key="Right Arrow (next)"; name="k"; amin=0.05; amax=0.05}
+          $g = @{type="group"; name="m times"; times=1; times_expr="m"; tmin=0; tmax=0; amin=0; amax=0; steps=@($kk)}
+          @{loops=2; vars=@{n="5"; dom="abc"}; steps=@($s1, $s2, $s3, $s4, $g)} | ConvertTo-Json -Depth 8 | Set-Content seq_set.json -Encoding utf8
+          $a = "--mode sequence --seq-file $pwd\seq_set.json --start --no-settings --delay 1 --quit-when-done --log $pwd\set_log.txt"
+          Start-Process dist\KeyPresser\KeyPresser.exe -ArgumentList $a -PassThru | Wait-Process -Timeout 60 -ErrorAction SilentlyContinue
+          "--- log"; Get-Content set_log.txt
+          $sets = (Get-Content set_log.txt | Select-String " set ").Line | ForEach-Object { ($_ -split " set ")[1] }
+          $want = @("n=6", "n=7", "m=14", "t=abc-7", "n=8", "n=10", "m=20", "t=abc-10")
+          if (($sets -join ",") -ne ($want -join ",")) { throw "got $($sets -join ',') expected $($want -join ',')" }
+          $keys = @(Get-Content set_log.txt | Select-String " key ").Count
+          if ($keys -ne 34) { throw "m times: expected 14+20=34 keys, got $keys" }
+          "SET VARIABLE TEST PASSED"
+
       - name: Test project chain (A done -> open project B and start)
         shell: pwsh
         run: |

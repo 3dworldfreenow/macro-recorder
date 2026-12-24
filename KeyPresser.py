@@ -1413,6 +1413,23 @@ def start_vars(gvars, pvars):
     return out
 
 
+def set_var_value(op, val, current, variables):
+    """New value for a Set variable step.
+    op: '=' (text / number), 'formula', '+', '-' (by val)."""
+    if op in ("+", "-"):
+        try:
+            by = float(calc_formula(str(val or "1"), variables))
+        except Exception:
+            by = fnum(val, 1)
+        cur = current if isinstance(current, (int, float)) else fnum(current)
+        r = cur + by if op == "+" else cur - by
+        return int(r) if float(r).is_integer() else round(r, 6)
+    if op == "formula":
+        r = calc_formula(str(val), variables)
+        return int(r) if float(r).is_integer() else round(r, 6)
+    return var_num(val)
+
+
 _PH_RE = re.compile(r"\{([A-Za-z_]\w*)\}")
 
 
@@ -1946,7 +1963,7 @@ class Dialog(tk.Toplevel):
 
 
 STEP_TYPES = ("click", "key", "link", "wait", "read", "paste", "group",
-              "find", "count")
+              "find", "count", "set")
 
 
 def readable_lines(steps, prefix="", indent=""):
@@ -2534,8 +2551,9 @@ class StepDialog(Dialog):
                                         "paste": "📋 Paste",
                                         "group": "🗂 Group",
                                         "find": "🎯 Find",
-                                        "count": "🔢 Count"}[s.get("type",
-                                                                  "click")])
+                                        "count": "🔢 Count",
+                                        "set": "🧮 Set var"}[s.get("type",
+                                                                   "click")])
         self.c_by = tk.StringVar(value="Reading the number" if s.get("by") == "read"
                                  else "Counting a word")
         self.c_name = tk.StringVar(value=s.get("save_as") or "count")
@@ -2643,7 +2661,7 @@ class StepDialog(Dialog):
         self.label(b, "What should this step do?").pack(anchor="w")
         Choice(b, self.type, ["🖱 Click", "⌨ Key", "🔗 Link", "⏱ Wait",
                               "🔍 Read", "📋 Paste", "🗂 Group", "🎯 Find",
-                              "🔢 Count"],
+                              "🔢 Count", "🧮 Set var"],
                cols=4, size=11).pack(fill="x", pady=(4, 10))
 
         self.area = tk.Frame(b, bg=self.BG)
@@ -3085,6 +3103,85 @@ class StepDialog(Dialog):
                    size=10, bold=False, fg="#666").pack(anchor="w")
         self.a_refresh()
 
+        # --- set variable panel
+        vp = self.set_panel = tk.Frame(self.area, bg=self.BG)
+        self.v_name = tk.StringVar(value=s.get("var", ""))
+        self.v_op = tk.StringVar(value={"+": "➕ Add", "-": "➖ Subtract",
+                                        "formula": "🧮 Formula"}.get(
+            s.get("op_set", "="), "= Set to"))
+        self.v_val = tk.StringVar(value=str(s.get("value", "1")))
+        self.v_keep = tk.BooleanVar(value=bool(s.get("keep", False)))
+        self.label(vp, "Change a variable while the sequence runs.",
+                   size=11, bold=False, fg="#555").pack(anchor="w")
+        self.label(vp, "Variable name:").pack(anchor="w", pady=(6, 0))
+        nr = tk.Frame(vp, bg=self.BG)
+        nr.pack(fill="x", pady=(2, 6))
+        ne = tk.Entry(nr, textvariable=self.v_name, font=(FONT, sz(14)),
+                      **FIELD)
+        ne.pack(side="left", fill="x", expand=True, ipady=sz(6))
+
+        def _vpick():
+            names = sorted(set(APP_VARS) | {"count"}, key=str.lower)
+            r_ = ChoicePicker(self, "Variable", "Which variable?",
+                              names, self.v_name.get()).run()
+            if r_:
+                self.v_name.set(r_)
+        soft_button(nr, "🏷 ▾", _vpick, size=12, padx=10, pady=4
+                    ).pack(side="left", padx=(6, 0))
+        self.label(vp, "What to do:").pack(anchor="w")
+        Choice(vp, self.v_op, ["= Set to", "➕ Add", "➖ Subtract",
+                               "🧮 Formula"], cols=4, size=11
+               ).pack(fill="x", pady=(2, 6))
+        self.v_lbl = self.label(vp, "")
+        self.v_lbl.pack(anchor="w")
+        vr = tk.Frame(vp, bg=self.BG)
+        vr.pack(fill="x", pady=(2, 2))
+        ve = tk.Entry(vr, textvariable=self.v_val, font=(FONT, sz(14)),
+                      **FIELD)
+        ve.pack(side="left", fill="x", expand=True, ipady=sz(6))
+        soft_button(vr, "⌨", lambda: (ve.focus_set(), open_touch_keyboard()),
+                    size=13, padx=12, pady=4).pack(side="left", padx=(6, 0))
+        qk = tk.Frame(vp, bg=self.BG)
+        qk.pack(fill="x", pady=(4, 2))
+        for k_, (t_, op_, v_) in enumerate((("++  (add 1)", "➕ Add", "1"),
+                                            ("--  (minus 1)", "➖ Subtract",
+                                             "1"),
+                                            ("+ loop", "➕ Add", "loop"),
+                                            ("= 0  (reset)", "= Set to",
+                                             "0"))):
+            soft_button(qk, t_, lambda o=op_, v=v_: (self.v_op.set(o),
+                                                     self.v_val.set(v)),
+                        size=10, padx=4).grid(row=0, column=k_, sticky="ew",
+                                              padx=2)
+            qk.columnconfigure(k_, weight=1, uniform="q")
+        self.v_hint = self.label(vp, "", size=10, bold=False, fg="#666")
+        self.v_hint.pack(anchor="w", pady=(2, 4))
+        Toggle(vp, "Keep the new value after the run (saved)", self.v_keep
+               ).pack(fill="x", pady=(4, 2))
+        self.label(vp, "Ready-made: {loop} = loop number, {rep} = repeat "
+                       "number in a group, {index} = position in "
+                       "\u201crepeat for each\u201d.", size=10, bold=False,
+                   fg="#666").pack(anchor="w")
+
+        def _vshow(*a):
+            o = self.v_op.get()
+            self.v_lbl.config(text={"➕ Add": "Add how much (number or "
+                                              "formula):",
+                                    "➖ Subtract": "Subtract how much:",
+                                    "🧮 Formula": "Formula:"}.get(
+                o, "New value (number or text, {other} works too):"))
+            n_ = self.v_name.get() or "n"
+            v_ = self.v_val.get() or "1"
+            self.v_hint.config(text={
+                "➕ Add": f"{n_} = {n_} + {v_}     ( {n_}++ when it is 1 )",
+                "➖ Subtract": f"{n_} = {n_} - {v_}",
+                "🧮 Formula": f"{n_} = {v_}      e.g.  {n_}*2 + 1   or   "
+                              f"min({n_}+1, 10)"}.get(
+                o, f"{n_} = {v_}"))
+        for v_ in (self.v_op, self.v_name, self.v_val):
+            v_.trace_add("write", _vshow)
+        _vshow()
+
         # --- paste panel
         pp = self.paste_panel = tk.Frame(self.area, bg=self.BG)
         self.p_toggle = Toggle(pp, "Click a spot first (e.g. the text box)",
@@ -3194,7 +3291,8 @@ class StepDialog(Dialog):
         return {"🖱 Click": "click", "⌨ Key": "key", "🔗 Link": "link",
                 "⏱ Wait": "wait", "🔍 Read": "read",
                 "📋 Paste": "paste", "🗂 Group": "group",
-                "🎯 Find": "find", "🔢 Count": "count"}[self.type.get()]
+                "🎯 Find": "find", "🔢 Count": "count",
+                "🧮 Set var": "set"}[self.type.get()]
 
     def _show_count(self):
         if not hasattr(self, "c_n_hint"):
@@ -3591,7 +3689,7 @@ class StepDialog(Dialog):
         for p in (self.click_panel, self.key_panel, self.repeat_panel,
                   self.link_panel, self.read_panel, self.paste_panel,
                   self.group_panel, self.find_panel, self.count_panel,
-                  self.after_match):
+                  self.set_panel, self.after_match):
             p.pack_forget()
         k = self.kind()
         if k == "click":
@@ -3619,6 +3717,8 @@ class StepDialog(Dialog):
             self.after_match.pack(fill="x")
         elif k == "paste":
             self.paste_panel.pack(fill="x")
+        elif k == "set":
+            self.set_panel.pack(fill="x")
         elif k == "group":
             self.group_panel.pack(fill="x")
             self.repeat_panel.pack(fill="x")
@@ -3692,6 +3792,24 @@ class StepDialog(Dialog):
                     messagebox.showerror("Step", f"Regex problem: {e}",
                                          parent=self)
                     return
+        elif k == "set":
+            nm_ = self.v_name.get().strip()
+            if not VAR_RE.match(nm_):
+                messagebox.showerror("Step", "Variable name: start with a "
+                                     "letter, then letters / numbers / _",
+                                     parent=self)
+                return
+            op_ = {"➕ Add": "+", "➖ Subtract": "-",
+                   "🧮 Formula": "formula"}.get(self.v_op.get(), "=")
+            if op_ == "formula":
+                try:
+                    check_formula(self.v_val.get())
+                except (ValueError, SyntaxError) as e:
+                    messagebox.showerror("Step", f"Formula problem: {e}",
+                                         parent=self)
+                    return
+            st.update(var=nm_, op_set=op_, value=self.v_val.get(),
+                      keep=self.v_keep.get())
         elif k == "count":
             st.update(self._count_step())
             st.update(use={"Run a step N times": "step",
@@ -4476,6 +4594,16 @@ def describe(st):
         d = f"🔗 {st.get('url')}"
         if st.get("browser"):
             d += f"  ({link_where(st)})"
+    elif t == "set":
+        o, v, nm_ = st.get("op_set", "="), st.get("value", ""), st.get("var")
+        d = {"+": f"🧮 {nm_} = {nm_} + {v}" if str(v) != "1"
+             else f"🧮 {nm_}++",
+             "-": f"🧮 {nm_} = {nm_} - {v}" if str(v) != "1"
+             else f"🧮 {nm_}--",
+             "formula": f"🧮 {nm_} = {v}"}.get(o, f"🧮 {nm_} = {v}")
+        if st.get("keep"):
+            d += "   (kept)"
+        return d
     elif t == "count":
         nm = st.get("save_as", "count")
         how = (f"count \u201c{st.get('keyword', '')}\u201d" if st.get("by") != "read"
@@ -6364,6 +6492,7 @@ class App:
                     break      # only "once" steps: nothing left to repeat
                 loop += 1
                 ctx["loop"] = loop
+                ctx["vars"]["loop"] = loop
                 PICKED.clear()
                 ctx["total"] = "∞" if loops == 0 else loops
                 sig = self.exec_steps(steps, ctx, "")
@@ -6526,6 +6655,7 @@ class App:
             if self.stop.is_set():
                 break
             ctx["loop"], ctx["total"] = lp, loops
+            ctx["vars"]["loop"] = lp
             PICKED.clear()
             sig = self.exec_steps(sq["steps"], ctx, "")
             if sig == "nextloop":
@@ -6629,6 +6759,7 @@ class App:
                             break
                         if val is not None:
                             ctx["vars"][fe] = var_num(val)
+                            ctx["vars"]["index"] = vi + 1
                             self.log(f"seq {loop} {sid} foreach {fe}={val} "
                                      f"{vi + 1}/{len(vals)}")
                             self.q.put(("live", {
@@ -6643,6 +6774,7 @@ class App:
                         for k in range(times):
                             if self.stop.is_set():
                                 break
+                            ctx["vars"]["rep"] = k + 1
                             self.log(f"seq {loop} {sid} group {k + 1}/"
                                      f"{times}")
                             sig = self.exec_steps(st.get("steps", []), ctx,
@@ -6763,6 +6895,29 @@ class App:
                 ret, sig, nxt = self._branch(st, ok, ctx, steps, nxt, "Read")
                 if ret:
                     return ret
+            elif t == "set":
+                nm_ = st.get("var", "")
+                raw_v = steps[i].get("value", "")      # unfilled: {x} -> live
+                v_in = st.get("value", "") if st.get("op_set", "=") == "=" \
+                    else raw_v
+                try:
+                    newv = set_var_value(st.get("op_set", "="), v_in,
+                                         ctx["vars"].get(nm_, 0),
+                                         ctx["vars"])
+                except Exception as e:
+                    newv = None
+                    self.log(f"seq {loop} {sid} set {nm_} error {e}")
+                    self.q.put(("status", f"{label} · ✖ {e}"))
+                if newv is not None and nm_:
+                    ctx["vars"][nm_] = newv
+                    if len(var_values(ctx["raw"].get(nm_, ""))) < 2:
+                        ctx["raw"][nm_] = str(newv)
+                    self.log(f"seq {loop} {sid} set {nm_}={fmt(newv)}")
+                    self.q.put(("live", {"vars": dict(ctx["vars"])}))
+                    self.q.put(("status", f"{label} · 🧮 {nm_} = "
+                                          f"{fmt(newv)}"))
+                    if st.get("keep") and not ctx["test"]:
+                        self.q.put(("keepvar", (nm_, newv)))
             elif t == "count":
                 ret, sig, nxt = self.do_count(st, ctx, steps, i, nxt, label,
                                               sid, prefix)
@@ -7028,6 +7183,13 @@ class App:
                     self.toggle_pause()
                 elif msg == "chain":
                     self._chain = val
+                elif msg == "keepvar":
+                    nm_, v_ = val
+                    tgt = (self.gvars if nm_ in self.gvars and
+                           nm_ not in self.pvars else self.pvars)
+                    tgt[nm_] = fmt(v_) if not isinstance(v_, str) else v_
+                    APP_VARS[nm_] = tgt[nm_]
+                    self._save_settings()
                 elif msg == "finished":
                     self.pause.clear()
                     self.pause_btn.pack_forget()
