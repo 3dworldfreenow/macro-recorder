@@ -626,6 +626,29 @@ jobs:
           for ($i = 0; $i -lt 6; $i += 2) { if ($cl[$i] -eq $cl[$i+1]) { throw "same button twice in one loop" } }
           "FIND RANDOM TEST PASSED"
 
+      - name: Test several words (Count "Mary | John", Find "Nope | Accept")
+        shell: pwsh
+        run: |
+          Get-Process pwsh -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowTitle -eq "FindTest" } | Stop-Process -ErrorAction SilentlyContinue
+          Remove-Item findtest_clicks.txt, multi_log.txt -ErrorAction SilentlyContinue
+          Start-Process pwsh -ArgumentList "-NoProfile -File tests\findtest.ps1" -WorkingDirectory $pwd
+          Start-Sleep 7
+          (New-Object -ComObject WScript.Shell).AppActivate("FindTest") | Out-Null
+          $c = (Get-Content findtest_pos.txt).Split(' '); $cx=[int]$c[0]; $cy=[int]$c[1]
+          $cnt = @{type="count"; by="count"; keyword="Mary | John | Nobody"; fmode="contains"; method="uia"; save_as="N"; use="save"; op="any"; num=0; on_yes="Continue"; on_no="Stop"; whole=$false; x=$cx; y=$cy; aw=480; ah=320; amin=0.2; amax=0.2}
+          $fnd = @{type="find"; keyword="Nope | Accept"; fmode="equals"; whole=$false; x=$cx; y=$cy; aw=480; ah=320; method="uia"; which="first"; button="Left"; dx=0; dy=0; on_yes="Continue"; on_no="Stop"; amin=0.3; amax=0.3}
+          @{loops=1; steps=@($cnt, $fnd)} | ConvertTo-Json -Depth 8 | Set-Content seq_multi_w.json -Encoding utf8
+          $a = "--mode sequence --seq-file $pwd\seq_multi_w.json --start --no-settings --delay 1 --quit-when-done --log $pwd\multi_log.txt"
+          Start-Process dist\KeyPresser\KeyPresser.exe -ArgumentList $a -PassThru | Wait-Process -Timeout 60 -ErrorAction SilentlyContinue
+          "--- log"; Get-Content multi_log.txt
+          $cl = Get-Content multi_log.txt | Select-String " count N"
+          if (-not $cl -or $cl.Line -notmatch "N\D+2(\D|$)") { throw "Mary | John should count 2" }
+          $clicks = @(Get-Content findtest_clicks.txt -ErrorAction SilentlyContinue)
+          "Clicked: $($clicks -join ',')"
+          if ($clicks.Count -ne 1) { throw "Nope | Accept should click 1 Accept button" }
+          Get-Process pwsh -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowTitle -eq "FindTest" } | Stop-Process -ErrorAction SilentlyContinue
+          "SEVERAL WORDS TEST PASSED"
+
       - name: Test Draw box (drag 300,300 -> 500,420)
         shell: pwsh
         run: |

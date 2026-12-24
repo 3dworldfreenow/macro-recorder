@@ -930,9 +930,21 @@ def _norm(t):
     return " ".join((t or "").split()).lower()
 
 
+def kw_list(kw):
+    """'Accept | OK | Yes' (or one per line) -> ['Accept', 'OK', 'Yes']."""
+    parts = [p.strip() for p in re.split(r"[|\n]", kw or "")]
+    return [p for p in parts if p] or ([kw] if kw else [])
+
+
 def find_spans(mode, kw, text):
-    """Where kw occurs in text, as (start, end) pairs."""
+    """Where kw occurs in text, as (start, end) pairs.
+    Several words separated by | : any of them."""
     text = text or ""
+    if mode != "regex" and kw and ("|" in kw or "\n" in kw):
+        out = []
+        for one in kw_list(kw):
+            out += find_spans(mode, one, text)
+        return sorted(set(out))
     if mode == "regex":
         try:
             return [(m.start(), m.end()) for m in re.finditer(kw, text, re.I)
@@ -1005,7 +1017,7 @@ def _ocr_matches(lines, mode, kw):
             pos += len(wt) + 1
         if mode == "equals":
             for a, b, rect, wt in offs:
-                if _norm(wt) == _norm(kw):
+                if any(_norm(wt) == _norm(k) for k in kw_list(kw)):
                     add(wt, [rect])
         for s0, e0 in find_spans(mode, kw, text):
             rs = [rect for a, b, rect, wt in offs if a < e0 and b > s0]
@@ -1224,6 +1236,14 @@ def text_matches(st, text):
     mode = st.get("mmode", "contains")
     pat = st.get("pattern", "")
     text = text or ""
+    if mode in ("contains", "equals") and ("|" in pat or "\n" in pat):
+        alts = kw_list(pat)
+        one = dict(st)
+        hits = []
+        for a in alts:
+            one["pattern"] = a
+            hits.append(text_matches(one, text))
+        return all(hits) if st.get("allw") else any(hits)
     if mode == "contains":
         return pat.lower() in text.lower() if pat else bool(text.strip())
     if mode == "equals":
@@ -2337,6 +2357,8 @@ class StepDialog(Dialog):
         self.method = tk.StringVar(value={"uia": "Windows text",
                                           "ocr": "OCR (picture)"}.get(
             s.get("method"), "Auto"))
+        self.allw_txt = tk.StringVar(value="All of the words" if s.get("allw")
+                                     else "Any of the words")
         self.mmode = tk.StringVar(value={"equals": "Equals", "regex": "Regex",
                                          "number": "Number"}.get(
             s.get("mmode"), "Contains"))
@@ -2470,6 +2492,13 @@ class StepDialog(Dialog):
         soft_button(self.pat_row, "⌨",
                     lambda: (pe.focus_set(), open_touch_keyboard()),
                     size=13, padx=12, pady=4).pack(side="left", padx=(6, 0))
+        soft_button(self.pat_row, "➕ or", lambda e_=pe: (e_.insert("end", " | "),
+                                                        e_.icursor("end"),
+                                                        e_.focus_set()),
+                    size=11, padx=8, pady=4).pack(side="left", padx=(6, 0))
+        self.allw_row = Choice(rd, self.allw_txt, ["Any of the words",
+                                                   "All of the words"],
+                               cols=2, size=10)
         self.num_row = tk.Frame(rd, bg=self.BG)
         Choice(self.num_row, self.op, ["=", ">", "<", "≥", "≤"], cols=5
                ).pack(side="left")
@@ -2516,11 +2545,16 @@ class StepDialog(Dialog):
         ke.pack(side="left", fill="x", expand=True, ipady=sz(6))
         soft_button(kr, "⌨", lambda: (ke.focus_set(), open_touch_keyboard()),
                     size=13, padx=12, pady=4).pack(side="left", padx=(6, 0))
+        soft_button(kr, "➕ or", lambda e_=ke: (e_.insert("end", " | "),
+                                                        e_.icursor("end"),
+                                                        e_.focus_set()),
+                    size=11, padx=8, pady=4).pack(side="left", padx=(6, 0))
         Choice(fp, self.f_mode, ["Contains", "Equals", "Regex"], cols=3,
                size=11).pack(fill="x", pady=(0, 2))
         self.label(fp, "Tip: Equals is best for short button words like "
-                       "\u201cBack\u201d.", size=10, bold=False,
-                   fg="#666").pack(anchor="w")
+                       "\u201cBack\u201d.  Several words: put | between "
+                       "them (Accept | OK | Yes) - any of them is found.",
+                   size=10, bold=False, fg="#666").pack(anchor="w")
         self.box_buttons(fp, after=lambda: self.f_whole.set(False)
                          ).pack(fill="x", pady=(8, 4))
         Toggle(fp, "Search the whole screen", self.f_whole
@@ -2611,6 +2645,10 @@ class StepDialog(Dialog):
         cke.pack(side="left", fill="x", expand=True, ipady=sz(6))
         soft_button(ckr, "⌨", lambda: (cke.focus_set(), open_touch_keyboard()),
                     size=13, padx=12, pady=4).pack(side="left", padx=(6, 0))
+        soft_button(ckr, "➕ or", lambda e_=cke: (e_.insert("end", " | "),
+                                                        e_.icursor("end"),
+                                                        e_.focus_set()),
+                    size=11, padx=8, pady=4).pack(side="left", padx=(6, 0))
         self.c_mode_row = Choice(cp, self.f_mode, ["Contains", "Equals",
                                                    "Regex"], cols=3, size=11)
         self.c_mode_row.pack(fill="x", pady=(0, 2))
@@ -3079,22 +3117,28 @@ class StepDialog(Dialog):
         self.num_row.pack_forget()
         m = self.mmode.get()
         hints = {"Contains": "Matches if the text has this word/phrase "
-                             "(empty = any text).",
-                 "Equals": "Matches only if the text is exactly this.",
+                             "(empty = any text).  Several words: put | "
+                             "between them (unread | new mail).",
+                 "Equals": "Matches only if the text is exactly this.  "
+                           "Several words: put | between them.",
                  "Regex": "Pattern, e.g.  ^Score\\s*\\d+   or   "
                           "done|finished",
                  "Number": "Uses the first number found in the text."}
         self.hint.config(text=hints.get(m, ""))
         self.hint.pack(anchor="w")
+        self.allw_row.pack_forget()
         if m == "Number":
             self.num_row.pack(anchor="w", pady=(2, 0), before=self.hint)
         else:
             self.pat_row.pack(fill="x", pady=(2, 0), before=self.hint)
+            if m in ("Contains", "Equals"):
+                self.allw_row.pack(fill="x", pady=(4, 0), after=self.hint)
 
     def _read_rule(self):
         return {"mmode": self.mmode.get().lower(),
                 "pattern": self.pattern.get(), "op": self.op.get(),
-                "num": fnum(self.num.get())}
+                "num": fnum(self.num.get()),
+                "allw": self.allw_txt.get().startswith("All")}
 
     def test_read(self):
         method = {"Windows text": "uia", "OCR (picture)": "ocr"}.get(
