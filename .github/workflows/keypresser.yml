@@ -831,6 +831,34 @@ jobs:
           $bmp.Save("$pwd\kp_step_link_profile.png")
           $p | Stop-Process
 
+      - name: Test variables ({user} 0-2 for each, {dom} text, n in formula)
+        shell: pwsh
+        run: |
+          Add-Type -AssemblyName System.Drawing
+          Get-Process chrome, msedge -ErrorAction SilentlyContinue | Stop-Process -Force
+          Remove-Item var_log.txt -ErrorAction SilentlyContinue
+          $lk = @{type="link"; name="gmail"; url="https://mail.google.com/mail/u/{user}/#search/{dom}"; amin=0.5; amax=0.5}
+          $g1 = @{type="group"; name="each user"; times=1; foreach="user"; tmin=0.2; tmax=0.2; amin=0; amax=0; steps=@($lk)}
+          $kk = @{type="key"; key="Right Arrow (next)"; name="k"; amin=0.1; amax=0.1}
+          $g2 = @{type="group"; name="n times"; times=1; times_expr="n*1"; tmin=0.1; tmax=0.1; amin=0; amax=0; steps=@($kk)}
+          @{loops=1; vars=@{user="0-2"; dom="finastrahub.co"; n="2"}; steps=@($g1, $g2)} | ConvertTo-Json -Depth 8 | Set-Content seq_vars.json -Encoding utf8
+          $a = "--mode sequence --seq-file $pwd\seq_vars.json --start --no-settings --delay 1 --quit-when-done --log $pwd\var_log.txt"
+          Start-Process dist\KeyPresser\KeyPresser.exe -ArgumentList $a -PassThru | Wait-Process -Timeout 60 -ErrorAction SilentlyContinue
+          "--- log"; Get-Content var_log.txt
+          $L = Get-Content var_log.txt
+          $links = @($L | Select-String " link ")
+          if ($links.Count -ne 3) { throw "expected 3 links (user 0,1,2), got $($links.Count)" }
+          for ($k = 0; $k -lt 3; $k++) { if ($links[$k].Line -notmatch "mail/u/$k/#search/finastrahub\.co") { throw "link $k wrong: $($links[$k].Line)" } }
+          if (@($L | Select-String " key ").Count -ne 2) { throw "n*1 should press the key 2 times" }
+          Get-Process chrome, msedge -ErrorAction SilentlyContinue | Stop-Process -Force
+          "VARIABLES TEST PASSED"
+          $p = Start-Process dist\KeyPresser\KeyPresser.exe -ArgumentList "--no-settings --seq-file $pwd\seq_vars.json --open-vars" -PassThru
+          Start-Sleep 6
+          $bmp = New-Object System.Drawing.Bitmap 1024, 768
+          [System.Drawing.Graphics]::FromImage($bmp).CopyFromScreen(0, 0, 0, 0, [System.Drawing.Size]::new(1024, 768))
+          $bmp.Save("$pwd\kp_variables.png")
+          $p | Stop-Process
+
       - name: Test project chain (A done -> open project B and start)
         shell: pwsh
         run: |
@@ -843,6 +871,7 @@ jobs:
           $kb = @{type="key"; key="Right Arrow (next)"; name="B key"; amin=0.3; amax=0.3}
           @{cur=0; seqs=@(@{name="A main"; loops="2"; then="project"; then_project="Chain B"; steps=@($ka)})} | ConvertTo-Json -Depth 8 | Set-Content "$d\projects\Chain A.json" -Encoding utf8
           @{cur=0; seqs=@(@{name="B main"; loops="1"; steps=@($kb)})} | ConvertTo-Json -Depth 8 | Set-Content "$d\projects\Chain B.json" -Encoding utf8
+          Remove-Item chain_log.txt -ErrorAction SilentlyContinue
           $a = "--project ""Chain A"" --mode sequence --start --delay 1 --quit-when-done --log $pwd\chain_log.txt"
           Start-Process "$d\KeyPresser.exe" -ArgumentList $a -PassThru | Wait-Process -Timeout 60 -ErrorAction SilentlyContinue
           "--- log"; Get-Content chain_log.txt
@@ -1046,6 +1075,7 @@ jobs:
             kp_group_accounts.png
             kp_new_look.png
             kp_open_project.png
+            kp_variables.png
             kp_seq_list_projects.png
             kp_step_link_profile.png
             kp_chrome_profile.png

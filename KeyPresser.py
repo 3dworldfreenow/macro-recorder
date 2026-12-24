@@ -63,7 +63,7 @@ PROJECTS_DIR = os.path.join(BASE_DIR, "projects")
 # what belongs to a project (everything else is an app-wide setting)
 PROJECT_KEYS = ("seqs", "cur", "steps", "loops", "key_on", "key", "kmin",
                 "kmax", "limit", "pmin", "pmax", "restore", "points",
-                "points_on", "links_on", "links")
+                "points_on", "links_on", "links", "pvars")
 
 
 def safe_name(name):
@@ -1105,7 +1105,7 @@ def choose_target(matches, st, anchors=()):
     which = st.get("which", "first")
     if which == "random":
         # a random one you did not click yet in this loop
-        done = PICKED.setdefault(id(st), [])
+        done = PICKED.setdefault(st.get("_pid", id(st)), [])
         fresh = [m for m in ms
                  if all(abs(ctr(m)[0] - x) > 12 or abs(ctr(m)[1] - y) > 12
                         for x, y in done)]
@@ -1338,6 +1338,8 @@ def check_formula(expr):
 
 def calc_formula(expr, variables):
     tree = check_formula(expr)
+    variables = {k: v for k, v in variables.items()
+                 if isinstance(v, (int, float))}
     for node in ast.walk(tree):
         if (isinstance(node, ast.Name) and node.id not in FORMULA_FUNCS
                 and node.id not in variables):
@@ -1346,6 +1348,75 @@ def calc_formula(expr, variables):
     env = dict(FORMULA_FUNCS)
     env.update(variables)
     return eval(compile(tree, "<formula>", "eval"), {"__builtins__": {}}, env)
+
+
+# ------------------------------------------------------------ your variables
+APP_VARS = {}       # name -> value text (global + this project), for pickers
+_RANGE_RE = re.compile(r"^\s*(-?\d+)\s*(?:-|\.\.|to)\s*(-?\d+)\s*$")
+
+
+def var_values(v):
+    """'0-10' -> 0,1,…,10 ; 'a, b, c' or one per line -> a,b,c ; else [v]"""
+    v = str(v if v is not None else "")
+    m = _RANGE_RE.match(v)
+    if m:
+        a, b = int(m.group(1)), int(m.group(2))
+        if abs(b - a) <= 10000:
+            step = 1 if b >= a else -1
+            return [str(k) for k in range(a, b + step, step)]
+    if "," in v or "\n" in v:
+        out = [x.strip() for x in re.split(r"[,\n]", v)]
+        return [x for x in out if x] or [""]
+    return [v.strip()]
+
+
+def var_num(v):
+    """'5' -> 5, '2.5' -> 2.5, other text stays text."""
+    t = str(v).strip().replace(",", "") if re.fullmatch(
+        r"\s*-?[\d,]+(\.\d+)?\s*", str(v)) else str(v)
+    try:
+        return int(t)
+    except ValueError:
+        try:
+            return float(t)
+        except ValueError:
+            return str(v)
+
+
+def start_vars(gvars, pvars):
+    """Values when a run starts: global, then this project's (wins)."""
+    out = {}
+    for d in (gvars or {}, pvars or {}):
+        for k, v in d.items():
+            if VAR_RE.match(k or ""):
+                out[k] = var_num(var_values(v)[0])
+    return out
+
+
+_PH_RE = re.compile(r"\{([A-Za-z_]\w*)\}")
+
+
+def resolve_vars(st, variables):
+    """A copy of the step with {name} filled in from variables
+    (sub-steps of a group are filled when they run)."""
+    if not variables:
+        return st
+
+    def fill(x):
+        if isinstance(x, str) and "{" in x:
+            return _PH_RE.sub(lambda m: fmt(variables[m.group(1)])
+                              if m.group(1) in variables else m.group(0), x)
+        if isinstance(x, list):
+            return [fill(y) for y in x]
+        if isinstance(x, dict):
+            return {k: (v if k == "steps" else fill(v)) for k, v in x.items()}
+        return x
+    new = {k: (v if k in ("steps", "type", "run", "accounts") else fill(v))
+           for k, v in st.items()}
+    if new == st:
+        return st
+    new["_pid"] = st.get("_pid", id(st))
+    return new
 
 
 def number_from(st, text):
@@ -1851,6 +1922,135 @@ class Dialog(tk.Toplevel):
         return r
 
 
+
+
+class VarEditDialog(Dialog):
+    def __init__(self, parent, name="", value="", glob=False, title="Variable"):
+        super().__init__(parent, title)
+        b = self.body
+        self.nm = tk.StringVar(value=name)
+        self.val = tk.StringVar(value=value)
+        self.scope = tk.StringVar(value="All projects (global)" if glob
+                                  else "This project")
+        self.label(b, "Name (letters, numbers, _ - no spaces):").pack(
+            anchor="w")
+        e = tk.Entry(b, textvariable=self.nm, font=(FONT, sz(14)), **FIELD)
+        e.pack(fill="x", ipady=sz(5), pady=(2, 8))
+        self.label(b, "Value:").pack(anchor="w")
+        tk.Entry(b, textvariable=self.val, font=(FONT, sz(14)), **FIELD
+                 ).pack(fill="x", ipady=sz(5), pady=(2, 2))
+        self.label(b, "A number (5), text (finastrahub.co), or a LIST for "
+                      "\u201crepeat for each\u201d:\n   0-10    or    "
+                      "a.com, b.com, c.com", size=10, bold=False,
+                   fg="#555").pack(anchor="w", pady=(0, 8))
+        self.label(b, "Where:").pack(anchor="w")
+        Choice(b, self.scope, ["This project", "All projects (global)"],
+               cols=2, size=11).pack(fill="x", pady=(2, 6))
+        self.err = self.label(b, "", size=10, bold=False, fg=RED)
+        self.err.pack(anchor="w")
+        self.footer()
+        e.focus_set()
+
+    def ok(self):
+        n = self.nm.get().strip()
+        if not VAR_RE.match(n):
+            self.err.config(text="✖ Name: start with a letter, then letters, "
+                                 "numbers or _  (example: user, domain_1)")
+            return
+        self.result = (n, self.val.get(), self.scope.get() != "This project")
+        self.destroy()
+
+
+class VarsDialog(Dialog):
+    """Your own variables (tags): {name} anywhere in steps."""
+
+    def __init__(self, app):
+        super().__init__(app.root, "Variables")
+        self.app = app
+        self.g = dict(app.gvars)
+        self.p = dict(app.pvars)
+        b = self.body
+        self.label(b, "🏷  Your variables", size=15).pack(anchor="w")
+        self.label(b, "Write {name} in a link, paste text, Find / Count / "
+                      "Read word…  and it is replaced by the value.\n"
+                      "Numbers also work in Repeat formulas, e.g. n*2.  "
+                      "A list (0-10 or a, b, c) can drive a Group: "
+                      "\u201crepeat for each\u201d.", size=10, bold=False,
+                   fg="#555").pack(anchor="w", fill="x")
+        self.tvs = {}
+        for key, title, col in (("p", f"📁 This project: {app.project}",
+                                 "#eef2ff"),
+                                ("g", "🌐 All projects (global)", "#ecfdf5")):
+            box = tk.Frame(b, bg=col, padx=sz(10), pady=sz(8))
+            box.pack(fill="x", pady=(10, 0))
+            self.label(box, title, size=12).pack(anchor="w")
+            tv = ttk.Treeview(box, columns=("name", "value"), show="headings",
+                              height=4, selectmode="browse")
+            tv.heading("name", text="Name")
+            tv.heading("value", text="Value")
+            tv.column("name", width=sz(150), anchor="w")
+            tv.column("value", width=sz(330), anchor="w")
+            tv.pack(fill="x", pady=4)
+            tv.bind("<Double-1>", lambda e, k=key: self.edit(k))
+            self.tvs[key] = tv
+            r = tk.Frame(box, bg=col)
+            r.pack(fill="x")
+            for i, (t, cmd) in enumerate((("➕ Add", lambda k=key: self.add(k)),
+                                          ("✏ Edit", lambda k=key: self.edit(k)),
+                                          ("🗑 Delete",
+                                           lambda k=key: self.delete(k)))):
+                soft_button(r, t, cmd, size=10).grid(row=0, column=i,
+                                                     sticky="ew", padx=2)
+                r.columnconfigure(i, weight=1, uniform="v")
+        self.label(b, "Same name in both: this project's value wins.",
+                   size=10, bold=False, fg="#666").pack(anchor="w",
+                                                         pady=(6, 0))
+        self.refresh()
+        self.footer()
+
+    def _d(self, key):
+        return self.p if key == "p" else self.g
+
+    def refresh(self):
+        for key, tv in self.tvs.items():
+            tv.delete(*tv.get_children())
+            for k, (n, v) in enumerate(sorted(self._d(key).items(),
+                                              key=lambda x: x[0].lower())):
+                vals = var_values(v)
+                show = v if len(vals) < 2 else f"{v}    ({len(vals)} values)"
+                tv.insert("", "end", iid=n, values=(n, show),
+                          tags=("odd" if k % 2 else "even",))
+            tv.tag_configure("odd", background="#f6f7ff")
+
+    def _store(self, n, v, glob, old=None, old_key=None):
+        if old is not None:
+            self._d(old_key).pop(old, None)
+        (self.g if glob else self.p)[n] = v
+        self.refresh()
+
+    def add(self, key):
+        r = VarEditDialog(self, glob=(key == "g"), title="New variable").run()
+        if r:
+            self._store(*r)
+
+    def edit(self, key):
+        sel = self.tvs[key].selection()
+        if not sel:
+            return
+        n = sel[0]
+        r = VarEditDialog(self, n, self._d(key)[n], key == "g").run()
+        if r:
+            self._store(*r, old=n, old_key=key)
+
+    def delete(self, key):
+        sel = self.tvs[key].selection()
+        if sel:
+            self._d(key).pop(sel[0], None)
+            self.refresh()
+
+    def ok(self):
+        self.result = (self.g, self.p)
+        self.destroy()
 
 class AccountDialog(Dialog):
     """One account for a Group's "run for each account" list."""
@@ -2511,6 +2711,48 @@ class StepDialog(Dialog):
                    fg="#666").pack(anchor="w")
         self.g_refresh()
 
+        # --- repeat for each value of a variable
+        self.foreach = tk.StringVar(value=s.get("foreach", ""))
+        fb = tk.Frame(gp, bg="#ecfeff", padx=sz(10), pady=sz(8),
+                      highlightbackground="#a5f3fc", highlightthickness=1)
+        fb.pack(fill="x", pady=(10, 0))
+        self.label(fb, "🔁  Repeat for each value of a variable (optional)",
+                   size=12).pack(anchor="w")
+        fr_ = tk.Frame(fb, bg=fb["bg"])
+        fr_.pack(fill="x", pady=4)
+        fbtn = soft_button(fr_, "", None, size=12)
+
+        def _fdraw(*a):
+            n_ = self.foreach.get()
+            if n_:
+                vals = var_values(APP_VARS.get(n_, ""))
+                fbtn.config(text=f"🏷  {n_}   ({len(vals)} values: "
+                                 f"{', '.join(vals[:4])}"
+                                 f"{'…' if len(vals) > 4 else ''})   ▾")
+            else:
+                fbtn.config(text="(off)   ▾  tap to choose a variable")
+
+        def _fpick():
+            names = sorted(APP_VARS, key=str.lower)
+            if not names:
+                messagebox.showinfo("Variables", "Make a variable first: "
+                                    "🏷 Vars at the top of the main window "
+                                    "(example: user = 0-10).", parent=self)
+                return
+            r_ = ChoicePicker(self, "Repeat for each", "Run this group once "
+                              "for each value of:", ["(off)"] + names,
+                              self.foreach.get() or "(off)").run()
+            if r_:
+                self.foreach.set("" if r_ == "(off)" else r_)
+        fbtn.config(command=_fpick)
+        self.foreach.trace_add("write", _fdraw)
+        _fdraw()
+        fbtn.pack(side="left", fill="x", expand=True)
+        self.label(fb, "Example: variable user = 0-10, then a Link "
+                       "https://mail.google.com/mail/u/{user}/ opens Gmail "
+                       "user 0, 1, 2 … 10.", size=10, bold=False,
+                   fg="#555").pack(anchor="w", fill="x")
+
         # --- run for each account
         self.accounts = json.loads(json.dumps(s.get("accounts", [])))
         self.acc_close = tk.BooleanVar(value=bool(s.get("acc_close", False)))
@@ -3116,6 +3358,8 @@ class StepDialog(Dialog):
                                      parent=self)
                 return
             st["steps"] = self.g_steps
+            if self.foreach.get():
+                st["foreach"] = self.foreach.get()
             if self.accounts:
                 st["accounts"] = self.accounts
                 st["acc_close"] = self.acc_close.get()
@@ -3974,6 +4218,8 @@ def describe(st):
                           for q in subs[:4])
         d = (f"🗂 Group ({len(subs)} sub-step{'s' if len(subs) != 1 else ''})"
              + (f": {names}{'…' if len(subs) > 4 else ''}" if names else ""))
+        if st.get("foreach"):
+            d += f"  · 🔁 for each {st['foreach']}"
         if st.get("accounts"):
             d += f"  · 👥 for each of {len(st['accounts'])} accounts"
     elif t == "paste":
@@ -4094,6 +4340,8 @@ class App:
             root.after(800, self.open_seq_list)
         if args.open_step_editor is not None:
             root.after(800, lambda: self.edit_step(args.open_step_editor))
+        if args.open_vars:
+            root.after(1500, self.open_vars)
         if args.open_gmail:
             def _og():
                 for w in root.winfo_children():
@@ -4139,6 +4387,12 @@ class App:
         """Load sequences / points / links from settings dict s."""
         self.points = s.get("points", [])
         self.links = s.get("links", [])
+        self.pvars = dict(s.get("pvars") or {})
+        if "gvars" in s or not hasattr(self, "gvars"):
+            self.gvars = dict(s.get("gvars") or {})
+        APP_VARS.clear()
+        APP_VARS.update(self.gvars)
+        APP_VARS.update(self.pvars)
         seqs = s.get("seqs")
         if not seqs:                       # older settings: one sequence
             seqs = [{"name": "Sequence 1", "loops": str(s.get("loops", "0")),
@@ -4160,7 +4414,8 @@ class App:
                 "hide": self.hide.get(), "ui_size": self.ui_size,
                 "mini_compact": self.mini_compact,
                 "win_geom": self._normal_geom(),
-                "win_zoomed": self._is_zoomed(), "dlg_sizes": DIALOG_SIZES}
+                "win_zoomed": self._is_zoomed(), "dlg_sizes": DIALOG_SIZES,
+                "pvars": self.pvars, "gvars": self.gvars}
 
     def _save_settings(self):
         if self.args.no_settings:
@@ -4206,6 +4461,19 @@ class App:
         self._rebuild(s, tab)
         self._save_settings()
         self.status.set(f"Opened project \u201c{name}\u201d")
+
+    def open_vars(self):
+        if self.running():
+            return
+        r = VarsDialog(self).run()
+        if r:
+            self.gvars, self.pvars = r
+            APP_VARS.clear()
+            APP_VARS.update(self.gvars)
+            APP_VARS.update(self.pvars)
+            self._save_settings()
+            self.status.set(f"🏷 {len(self.pvars)} project + "
+                            f"{len(self.gvars)} global variables")
 
     def _chain_to(self, name):
         """A sequence said: when done, open this project and START it."""
@@ -4261,6 +4529,9 @@ class App:
         if a.seq_file:
             with open(a.seq_file, encoding="utf-8") as f:
                 d = json.load(f)
+            if isinstance(d.get("vars"), dict):
+                self.pvars = dict(d["vars"])
+                APP_VARS.update(self.pvars)
             if "seqs" in d:
                 self.seqs = d["seqs"]
             else:
@@ -4364,6 +4635,9 @@ class App:
                                    abg="#6366f1", size=12, padx=12, pady=7)
         self.proj_btn.pack(side="left")
         keyboard_button(topbar).pack(side="right")
+        big_button(topbar, "🏷 Vars", self.open_vars, bg="#0891b2",
+                   abg="#06b6d4", size=11, padx=10, pady=7
+                   ).pack(side="right", padx=(0, 6))
         big_button(topbar, "⛶", self.toggle_zoom, bg="#4338ca",
                    abg="#6366f1", size=13, padx=10, pady=5
                    ).pack(side="right", padx=(0, 6))
@@ -5388,7 +5662,8 @@ class App:
                 return
             self._sync_loops()
             cfg = {"seqs": json.loads(json.dumps(self.seqs)),
-                   "cur": self.cur, "delay": delay}
+                   "cur": self.cur, "delay": delay,
+                   "gvars": dict(self.gvars), "pvars": dict(self.pvars)}
             target = lambda: self.work_sequence(cfg)
         else:
             kmin, kmax = sorted((max(0, fnum(self.kmin.get())),
@@ -5747,7 +6022,9 @@ class App:
         if not self.countdown(cfg["delay"]):
             self.q.put(("finished", "Stopped"))
             return
-        ctx = {"seqs": seqs, "cur": cur, "n": n, "test": test, "vars": {},
+        ctx = {"seqs": seqs, "cur": cur, "n": n, "test": test,
+               "vars": start_vars(cfg.get("gvars"), cfg.get("pvars")),
+               "raw": dict(cfg.get("gvars") or {}, **(cfg.get("pvars") or {})),
                "stop_reason": "", "loop": 0, "total": "", "sname": ""}
         switched = False
         while not self.stop.is_set():
@@ -5958,7 +6235,7 @@ class App:
         n, loop = ctx["n"], ctx["loop"]
         i = 0
         while i < len(steps) and not self.stop.is_set():
-            st = steps[i]
+            st = resolve_vars(steps[i], ctx["vars"])
             nxt = i + 1
             sid = f"{prefix}{i + 1}"
             if not ctx["test"] and not prefix:
@@ -6025,19 +6302,45 @@ class App:
                             "step": f"📂 {ctx['sname']}  ·  Step {sid}  ·  "
                                     f"👥 Account {ai + 1}/{len(accs)}",
                             "desc": account_text(acc)}))
-                    for k in range(times):
-                        if self.stop.is_set():
+                    fe = st.get("foreach", "")
+                    vals = (var_values(ctx["raw"].get(fe, ""))
+                            if fe and fe in ctx["raw"] else [None])
+                    old_v = ctx["vars"].get(fe)
+                    for vi, val in enumerate(vals):
+                        if self.stop.is_set() or sig:
                             break
-                        self.log(f"seq {loop} {sid} group {k + 1}/{times}")
-                        sig = self.exec_steps(st.get("steps", []), ctx,
-                                              f"{sid}.")
-                        if sig:
-                            break
-                        if k < times - 1:
-                            self.wait(random.uniform(st.get("tmin", 0),
-                                                     st.get("tmax", 0)),
-                                      f"gap before group repeat {k + 2} of "
-                                      f"{times}")
+                        if val is not None:
+                            ctx["vars"][fe] = var_num(val)
+                            self.log(f"seq {loop} {sid} foreach {fe}={val} "
+                                     f"{vi + 1}/{len(vals)}")
+                            self.q.put(("live", {
+                                "vars": dict(ctx["vars"]),
+                                "step": f"📂 {ctx['sname']}  ·  Step {sid}  ·"
+                                        f"  🔁 {fe} = {val}  "
+                                        f"({vi + 1}/{len(vals)})"}))
+                            if vi:
+                                self.wait(random.uniform(st.get("tmin", 0),
+                                                         st.get("tmax", 0)),
+                                          f"gap before {fe} = {val}")
+                        for k in range(times):
+                            if self.stop.is_set():
+                                break
+                            self.log(f"seq {loop} {sid} group {k + 1}/"
+                                     f"{times}")
+                            sig = self.exec_steps(st.get("steps", []), ctx,
+                                                  f"{sid}.")
+                            if sig:
+                                break
+                            if k < times - 1:
+                                self.wait(random.uniform(st.get("tmin", 0),
+                                                         st.get("tmax", 0)),
+                                          f"gap before group repeat {k + 2} "
+                                          f"of {times}")
+                    if fe and vals != [None]:
+                        if old_v is None:
+                            ctx["vars"].pop(fe, None)
+                        else:
+                            ctx["vars"][fe] = old_v
                     if acc is not None and st.get("acc_close") \
                             and not self.stop.is_set():
                         self.gate()
@@ -6482,6 +6785,7 @@ def main():
     p.add_argument("--open-picker", action="store_true")
     p.add_argument("--open-step-editor", type=int, default=None)
     p.add_argument("--open-gmail", action="store_true")
+    p.add_argument("--open-vars", action="store_true")
     p.add_argument("--quit-after-pick", action="store_true")
     p.add_argument("--tab", default="")
     p.add_argument("--run-for", type=float, default=0)
