@@ -1944,6 +1944,241 @@ class Dialog(tk.Toplevel):
 
 
 
+
+STEP_TYPES = ("click", "key", "link", "wait", "read", "paste", "group",
+              "find", "count")
+
+
+def readable_lines(steps, prefix="", indent=""):
+    out = []
+    for i, st in enumerate(steps, 1):
+        sid = f"{prefix}{i}"
+        nm = st.get("name") or ""
+        a, b = fnum(st.get("amin", 0)), fnum(st.get("amax", 0))
+        wait = f"   ⏱ then wait {fmt(a)}" + (f"-{fmt(b)}" if b != a else "") \
+            + " s" if (a or b) else ""
+        once = "   (only once)" if st.get("run") == "once" else ""
+        out.append(f"{indent}{sid}. " + (f"[{nm}]  " if nm else "")
+                   + describe(st) + wait + once)
+        if st.get("type") == "group":
+            out += readable_lines(st.get("steps", []), sid + ".",
+                                  indent + "      ")
+    return out
+
+
+def check_steps(steps, where="step"):
+    if not isinstance(steps, list):
+        raise ValueError(f"{where}s must be a list [ … ]")
+    for i, st in enumerate(steps, 1):
+        if not isinstance(st, dict):
+            raise ValueError(f"{where} {i} must be {{ … }}")
+        if st.get("type") not in STEP_TYPES:
+            raise ValueError(f"{where} {i}: \u201ctype\u201d must be one of "
+                             + ", ".join(STEP_TYPES))
+        if st["type"] == "group":
+            check_steps(st.get("steps", []), f"{where} {i} sub-step")
+
+
+class ScriptDialog(Dialog):
+    """See / copy / paste / edit the steps as text (like iMacros)."""
+
+    def __init__(self, app):
+        super().__init__(app.root, "Script view")
+        self.app = app
+        app._sync_loops()
+        b = self.body
+        self.label(b, "📝  Steps as text", size=15).pack(anchor="w")
+        self.label(b, "Readable = easy to read.  JSON = the real steps: "
+                      "copy, paste, change and tap ✔ Apply.", size=10,
+                   bold=False, fg="#555").pack(anchor="w")
+        self.what = tk.StringVar(value="Whole project" if getattr(
+            app.args, "open_script", "") == "project" else "This sequence")
+        self.view = tk.StringVar(value="Readable")
+        Choice(b, self.what, ["This sequence", "Whole project"], cols=2,
+               size=11).pack(fill="x", pady=(8, 2))
+        Choice(b, self.view, ["Readable", "JSON (edit)"], cols=2,
+               size=11).pack(fill="x", pady=(2, 6))
+        tf = tk.Frame(b, bg=self.BG)
+        tf.pack(fill="both", expand=True)
+        self.txt = tk.Text(tf, width=86, height=20, wrap="none",
+                           font=("Consolas", sz(11)), undo=True, **FIELD)
+        ys = ttk.Scrollbar(tf, orient="vertical", command=self.txt.yview)
+        xs = ttk.Scrollbar(tf, orient="horizontal", command=self.txt.xview)
+        self.txt.configure(yscrollcommand=ys.set, xscrollcommand=xs.set)
+        self.txt.grid(row=0, column=0, sticky="nsew")
+        ys.grid(row=0, column=1, sticky="ns")
+        xs.grid(row=1, column=0, sticky="ew")
+        tf.rowconfigure(0, weight=1)
+        tf.columnconfigure(0, weight=1)
+        g = tk.Frame(b, bg=self.BG)
+        g.pack(fill="x", pady=(6, 0))
+        for i, (t, cmd) in enumerate((("📋 Copy all", self.copy),
+                                      ("📋 Paste", self.paste),
+                                      ("✔ Check", self.check),
+                                      ("💾 Save file", self.save_file),
+                                      ("📥 Open file", self.open_file),
+                                      ("⌨", lambda: (self.txt.focus_set(),
+                                                    open_touch_keyboard())))):
+            soft_button(g, t, cmd, size=10, padx=4).grid(
+                row=0, column=i, sticky="ew", padx=2)
+            g.columnconfigure(i, weight=1, uniform="s")
+        self.info = self.label(b, "", size=10, bold=False, fg="#059669")
+        self.info.pack(anchor="w", pady=(4, 0))
+        self.what.trace_add("write", lambda *a: self.show())
+        self.view.trace_add("write", lambda *a: self.show())
+        self.show()
+        self.footer()
+        self.foot.winfo_children()[0].config(text="✔  Apply")
+
+    # data -----------------------------------------------------------
+    def data(self):
+        if self.what.get() == "This sequence":
+            q = self.app.seqs[self.app.cur]
+            return json.loads(json.dumps(q))
+        return {"vars": dict(self.app.pvars),
+                "seqs": json.loads(json.dumps(self.app.seqs))}
+
+    def show(self):
+        d = self.data()
+        if self.view.get() == "Readable":
+            if "seqs" in d:
+                lines = []
+                if d.get("vars"):
+                    lines.append("🏷 Variables: " + ",  ".join(
+                        f"{k} = {v}" for k, v in d["vars"].items()))
+                    lines.append("")
+                for k, q in enumerate(d["seqs"], 1):
+                    lines += self._seq_lines(q, k)
+            else:
+                lines = self._seq_lines(d, self.app.cur + 1)
+            text = "\n".join(lines)
+            self.txt.config(state="normal")
+            self.txt.delete("1.0", "end")
+            self.txt.insert("1.0", text)
+            self.txt.config(state="disabled", bg="#f8fafc")
+            self.info.config(text="Readable view (read only). Switch to JSON "
+                                  "to change steps.", fg="#555")
+        else:
+            self.txt.config(state="normal", bg="white")
+            self.txt.delete("1.0", "end")
+            self.txt.insert("1.0", json.dumps(d, indent=2,
+                                              ensure_ascii=False))
+            self.txt.edit_reset()
+            self.info.config(text="JSON view - you can edit, paste, then tap "
+                                  "✔ Apply.", fg="#555")
+
+    def _seq_lines(self, q, k):
+        rep_ = q.get("loops", "0")
+        rep_ = "forever" if str(rep_) in ("0", "") else f"{rep_} times"
+        then = {"next": "→ next sequence",
+                "goto": f"→ sequence {q.get('then_seq', '?')}",
+                "project": f"→ open project {q.get('then_project', '?')}"
+                }.get(q.get("then"), "stop")
+        head = (f"📂 SEQUENCE {k}: {q.get('name', '')}   (repeat {rep_}, "
+                f"when finished: {then})")
+        return [head, "─" * min(len(head), 70)] + \
+            readable_lines(q.get("steps", [])) + [""]
+
+    def parse(self):
+        if self.view.get() == "Readable":
+            return None
+        raw = self.txt.get("1.0", "end").strip()
+        d = json.loads(raw)
+        if self.what.get() == "This sequence":
+            if isinstance(d, list):
+                d = {"steps": d}
+            if not isinstance(d, dict) or "steps" not in d:
+                raise ValueError("needs { \"name\": …, \"steps\": [ … ] }")
+            check_steps(d["steps"])
+        else:
+            if isinstance(d, list):
+                d = {"seqs": d}
+            if not isinstance(d, dict) or not d.get("seqs"):
+                raise ValueError("needs { \"seqs\": [ … ] }")
+            for k, q in enumerate(d["seqs"], 1):
+                if not isinstance(q, dict) or "steps" not in q:
+                    raise ValueError(f"sequence {k} needs \"steps\"")
+                q.setdefault("name", f"Sequence {k}")
+                q.setdefault("loops", "0")
+                check_steps(q["steps"], f"sequence {k}, step")
+        return d
+
+    def check(self):
+        try:
+            d = self.parse()
+            if d is None:
+                self.info.config(text="Switch to JSON (edit) to check.",
+                                 fg="#555")
+                return
+            n = (len(d["steps"]) if "steps" in d
+                 else sum(len(q["steps"]) for q in d["seqs"]))
+            self.info.config(text=f"✔ Looks good ({n} steps)", fg="#059669")
+        except Exception as e:
+            self.info.config(text=f"✖ {e}", fg=RED)
+
+    def copy(self):
+        self.clipboard_clear()
+        self.clipboard_append(self.txt.get("1.0", "end").rstrip())
+        self.info.config(text="✔ Copied - paste it in a message, a note, "
+                              "or another KeyPresser", fg="#059669")
+
+    def paste(self):
+        try:
+            t = self.clipboard_get()
+        except Exception:
+            t = ""
+        if not t.strip():
+            self.info.config(text="✖ Clipboard is empty", fg=RED)
+            return
+        if self.view.get() == "Readable":
+            self.view.set("JSON (edit)")
+        try:
+            d = json.loads(t)
+            if isinstance(d, dict) and "seqs" in d:
+                self.what.set("Whole project")
+            elif isinstance(d, (dict, list)):
+                self.what.set("This sequence")
+        except Exception:
+            pass
+        self.txt.config(state="normal")
+        self.txt.delete("1.0", "end")
+        self.txt.insert("1.0", t)
+        self.check()
+
+    def save_file(self):
+        path = filedialog.asksaveasfilename(
+            parent=self, title="Save as text", defaultextension=".json",
+            initialfile=("steps.json" if self.view.get() != "Readable"
+                         else "steps.txt"),
+            filetypes=[("JSON", "*.json"), ("Text", "*.txt")])
+        if path:
+            with open(path, "w", encoding="utf-8") as f:
+                f.write(self.txt.get("1.0", "end"))
+            self.info.config(text=f"✔ Saved {os.path.basename(path)}",
+                             fg="#059669")
+
+    def open_file(self):
+        path = filedialog.askopenfilename(
+            parent=self, title="Open steps", filetypes=[("JSON", "*.json"),
+                                                        ("All", "*.*")])
+        if path:
+            with open(path, encoding="utf-8") as f:
+                t = f.read()
+            self.view.set("JSON (edit)")
+            self.txt.config(state="normal")
+            self.txt.delete("1.0", "end")
+            self.txt.insert("1.0", t)
+            self.check()
+
+    def ok(self):
+        try:
+            d = self.parse()
+        except Exception as e:
+            self.info.config(text=f"✖ Not applied: {e}", fg=RED)
+            return
+        self.result = (self.what.get(), d)
+        self.destroy()
+
 class VarEditDialog(Dialog):
     def __init__(self, parent, name="", value="", glob=False, title="Variable"):
         super().__init__(parent, title)
@@ -4384,6 +4619,10 @@ class App:
             root.after(800, self.open_seq_list)
         if args.open_step_editor is not None:
             root.after(800, lambda: self.edit_step(args.open_step_editor))
+        if args.open_script:
+            def _os():
+                self.open_script()
+            root.after(1500, _os)
         if args.open_vars:
             root.after(1500, self.open_vars)
         if args.open_gmail:
@@ -4505,6 +4744,38 @@ class App:
         self._rebuild(s, tab)
         self._save_settings()
         self.status.set(f"Opened project \u201c{name}\u201d")
+
+    def open_script(self):
+        if self.running():
+            return
+        r = ScriptDialog(self).run()
+        if not r or r[1] is None:
+            return
+        what, d = r
+        if what == "This sequence":
+            q = self.seqs[self.cur]
+            q["steps"] = d["steps"]
+            for k in ("loops", "then", "then_seq", "then_project"):
+                if k in d:
+                    q[k] = d[k]
+            if d.get("name") and d["name"] != q["name"]:
+                names = {x["name"].lower() for x in self.seqs if x is not q}
+                if d["name"].lower() not in names:
+                    q["name"] = d["name"]
+            i = self.cur
+        else:
+            self.seqs = d["seqs"]
+            if isinstance(d.get("vars"), dict):
+                self.pvars = d["vars"]
+                APP_VARS.clear()
+                APP_VARS.update(self.gvars)
+                APP_VARS.update(self.pvars)
+            i = min(self.cur, len(self.seqs) - 1)
+        self.cur = -1
+        self.switch_seq(i)
+        self._update_seq_btn()
+        self._save_settings()
+        self.status.set("✔ Steps updated from the script view")
 
     def open_vars(self):
         if self.running():
@@ -4679,6 +4950,9 @@ class App:
                                    abg="#6366f1", size=12, padx=12, pady=7)
         self.proj_btn.pack(side="left")
         keyboard_button(topbar).pack(side="right")
+        big_button(topbar, "📝", self.open_script, bg="#0891b2",
+                   abg="#06b6d4", size=12, padx=9, pady=6
+                   ).pack(side="right", padx=(0, 6))
         big_button(topbar, "🏷 Vars", self.open_vars, bg="#0891b2",
                    abg="#06b6d4", size=11, padx=10, pady=7
                    ).pack(side="right", padx=(0, 6))
@@ -6830,6 +7104,7 @@ def main():
     p.add_argument("--open-step-editor", type=int, default=None)
     p.add_argument("--open-gmail", action="store_true")
     p.add_argument("--open-vars", action="store_true")
+    p.add_argument("--open-script", default="")
     p.add_argument("--quit-after-pick", action="store_true")
     p.add_argument("--tab", default="")
     p.add_argument("--run-for", type=float, default=0)

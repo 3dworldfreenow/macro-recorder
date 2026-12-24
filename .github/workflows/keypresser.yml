@@ -881,6 +881,14 @@ jobs:
           [System.Drawing.Graphics]::FromImage($bmp).CopyFromScreen(0, 0, 0, 0, [System.Drawing.Size]::new(1024, 768))
           $bmp.Save("$pwd\kp_variables.png")
           $p | Stop-Process
+          $p = Start-Process dist\KeyPresser\KeyPresser.exe -ArgumentList "--no-settings --seq-file $pwd\seq_vars.json --open-script project" -PassThru
+          Start-Sleep 6
+          if ($p.HasExited) { throw "script view crashed" }
+          $bmp = New-Object System.Drawing.Bitmap 1024, 768
+          [System.Drawing.Graphics]::FromImage($bmp).CopyFromScreen(0, 0, 0, 0, [System.Drawing.Size]::new(1024, 768))
+          $bmp.Save("$pwd\kp_script_view.png")
+          $p | Stop-Process
+          "SCRIPT VIEW OK"
 
       - name: Test project chain (A done -> open project B and start)
         shell: pwsh
@@ -1099,6 +1107,7 @@ jobs:
             kp_new_look.png
             kp_open_project.png
             kp_variables.png
+            kp_script_view.png
             kp_seq_list_projects.png
             kp_step_link_profile.png
             kp_chrome_profile.png
