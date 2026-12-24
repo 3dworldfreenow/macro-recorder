@@ -112,6 +112,7 @@ KEYS = {
     "Left Arrow (back)": (Key.left,),
     "Alt+Left (browser back)": (Key.alt, Key.left),
     "Esc": (Key.esc,),
+    "Ctrl+Shift+W (close window)": (Key.ctrl, Key.shift, "w"),
     "Down Arrow": (Key.down,),
     "Up Arrow": (Key.up,),
     "Enter": (Key.enter,),
@@ -146,10 +147,63 @@ SCALE = SIZES["Medium"]
 def sz(n):
     """Scale a size for the chosen UI size (Small / Medium / Large)."""
     return max(1, int(round(n * SCALE)))
-GREEN, GREEN_A = "#2e7d32", "#388e3c"
-RED, RED_A = "#c62828", "#e53935"
-GREY = "#9e9e9e"
-BLUE = "#1565c0"
+GREEN, GREEN_A = "#059669", "#10b981"
+RED, RED_A = "#e11d48", "#f43f5e"
+GREY = "#94a3b8"
+BLUE = "#4f46e5"
+INK = "#1e293b"
+FIELD = dict(relief="flat", bd=0, highlightthickness=2,
+             highlightbackground="#d5dcf2", highlightcolor="#6366f1",
+             bg="white", fg=INK, insertbackground="#4f46e5")
+HEADER_COLORS = ("#4f46e5", "#7c3aed", "#db2777", "#f97316")
+
+
+def _hover(b):
+    """Light up a button under the mouse / finger (modern feel)."""
+    def enter(e):
+        try:
+            if str(b["state"]) != "disabled":
+                b._hb = b.cget("bg")
+                b.config(bg=b.cget("activebackground"))
+        except tk.TclError:
+            pass
+
+    def leave(e):
+        try:
+            if getattr(b, "_hb", None) and \
+                    b.cget("bg") == b.cget("activebackground"):
+                b.config(bg=b._hb)
+            b._hb = None
+        except tk.TclError:
+            pass
+    b.bind("<Enter>", enter, add="+")
+    b.bind("<Leave>", leave, add="+")
+    return b
+
+
+def gradient_strip(master, height=5, colors=HEADER_COLORS):
+    """A thin colourful gradient bar."""
+    c = tk.Canvas(master, height=height, highlightthickness=0, bd=0,
+                  bg=colors[0])
+
+    def mix(a, b, t):
+        a = [int(a[i:i + 2], 16) for i in (1, 3, 5)]
+        b = [int(b[i:i + 2], 16) for i in (1, 3, 5)]
+        return "#%02x%02x%02x" % tuple(int(x + (y - x) * t)
+                                       for x, y in zip(a, b))
+
+    def draw(e=None):
+        c.delete("all")
+        w = max(1, c.winfo_width())
+        seg = len(colors) - 1
+        step = 4
+        for x in range(0, w, step):
+            f = x / max(1, w - 1) * seg
+            k = min(int(f), seg - 1)
+            c.create_rectangle(x, 0, x + step, height, width=0,
+                               fill=mix(colors[k], colors[k + 1], f - k))
+    c.bind("<Configure>", draw)
+    return c
 
 
 # ====================================================================
@@ -163,6 +217,8 @@ def fnum(v, default=0.0):
 
 
 def fmt(v):
+    if isinstance(v, str):
+        return v
     v = round(float(v), 2)
     return str(int(v)) if v == int(v) else f"{v:g}"
 
@@ -215,6 +271,32 @@ def gmail_url(query, account="0"):
         return ("https://mail.google.com/mail/u/?authuser="
                 + quote_plus(account, safe="@") + q)
     return f"https://mail.google.com/mail/u/{int(account or 0)}/{q}"
+
+
+def set_gmail_account(url, acc):
+    """Same Gmail page, other account (number like 1, or an email)."""
+    acc = str(acc or "").strip()
+    if acc.startswith("u/"):
+        acc = acc[2:]
+    if not acc or "mail.google.com" not in (url or ""):
+        return url
+    if "@" not in acc and not acc.isdigit():
+        return url
+    tail = url[url.index("#"):] if "#" in url else "#inbox"
+    return gmail_url("", acc).split("#")[0] + tail
+
+
+def account_text(a):
+    """'Chrome · Work · Gmail u/1' for the accounts list."""
+    parts = []
+    if a.get("browser"):
+        parts.append(a["browser"])
+        parts.append(a.get("profile_name") or a.get("profile_dir")
+                     or "last used profile")
+    g = str(a.get("gmail", "")).strip()
+    if g:
+        parts.append("Gmail " + (g if "@" in g else f"u/{g}"))
+    return " · ".join(parts) or "(same as the link)"
 
 
 def parse_gmail_url(url):
@@ -449,7 +531,7 @@ def open_touch_keyboard():
         pass
 
 
-def keyboard_button(master, bg="#5e35b1", abg="#7e57c2", size=13):
+def keyboard_button(master, bg="#db2777", abg="#ec4899", size=13):
     return tk.Button(master, text="⌨  Keyboard", command=open_touch_keyboard,
                      bg=bg, fg="white", activebackground=abg,
                      activeforeground="white", bd=0, relief="flat",
@@ -1320,19 +1402,24 @@ def action_text(st, ok):
 # ====================================================================
 # touch widgets
 # ====================================================================
-def big_button(master, text, command, bg=BLUE, abg="#1976d2", size=13,
+def big_button(master, text, command, bg=BLUE, abg="#6366f1", size=13,
                padx=14, pady=10):
-    return tk.Button(master, text=text, command=command, bg=bg, fg="white",
-                     activebackground=abg, activeforeground="white", bd=0,
-                     relief="flat", font=(FONT, sz(size), "bold"),
-                     padx=sz(padx), pady=sz(pady), cursor="hand2")
+    return _hover(tk.Button(master, text=text, command=command, bg=bg,
+                            fg="white", activebackground=abg,
+                            activeforeground="white", bd=0, relief="flat",
+                            highlightthickness=0,
+                            font=(FONT, sz(size), "bold"),
+                            padx=sz(padx), pady=sz(pady), cursor="hand2"))
 
 
 def soft_button(master, text, command, size=12, padx=10, pady=9):
-    return tk.Button(master, text=text, command=command, bg="#e3e8ef",
-                     fg="#1a1a1a", activebackground="#cfd8e3", bd=0,
-                     relief="flat", font=(FONT, sz(size), "bold"),
-                     padx=sz(padx), pady=sz(pady), cursor="hand2")
+    return _hover(tk.Button(master, text=text, command=command,
+                            bg="#e9edfb", fg="#3730a3",
+                            activebackground="#dbe2fb",
+                            activeforeground="#312e81", bd=0, relief="flat",
+                            highlightthickness=0,
+                            font=(FONT, sz(size), "bold"),
+                            padx=sz(padx), pady=sz(pady), cursor="hand2"))
 
 
 class NumField(tk.Frame):
@@ -1341,12 +1428,12 @@ class NumField(tk.Frame):
     def __init__(self, master, var, step=1.0, minv=0.0, maxv=999999.0,
                  width=5):
         super().__init__(master, bg=master["bg"] if "bg" in master.keys()
-                         else "#f4f6f9")
+                         else "#f4f6fd")
         self.var, self.step, self.minv, self.maxv = var, step, minv, maxv
         soft_button(self, "−", lambda: self.add(-step), size=14, padx=12,
                     pady=2).pack(side="left")
         tk.Entry(self, textvariable=var, width=width, justify="center",
-                 font=(FONT, sz(14)), relief="solid", bd=1
+                 font=(FONT, sz(14)), **FIELD
                  ).pack(side="left", padx=4, ipady=sz(6))
         soft_button(self, "+", lambda: self.add(step), size=14, padx=12,
                     pady=2).pack(side="left")
@@ -1374,19 +1461,20 @@ class Toggle(tk.Button):
     def draw(self):
         on = bool(self.var.get())
         self.config(text=("✔  ON   " if on else "✖  OFF  ") + self.label,
-                    bg=GREEN if on else GREY,
-                    activebackground=GREEN_A if on else "#bdbdbd")
+                    bg=GREEN if on else "#a5b0c4",
+                    activebackground=GREEN_A if on else "#94a3b8")
 
 
 class Choice(tk.Frame):
     """A row/grid of big buttons; one is selected (bound to a StringVar)."""
 
-    def __init__(self, master, var, options, cols=3, size=12):
+    def __init__(self, master, var, options, cols=3, size=12, labels=None):
         super().__init__(master, bg=master["bg"] if "bg" in master.keys()
-                         else "#f4f6f9")
+                         else "#f4f6fd")
         self.var, self.btns = var, {}
         for i, opt in enumerate(options):
-            b = tk.Button(self, text=opt, bd=0, relief="flat",
+            b = tk.Button(self, text=(labels[i] if labels else opt), bd=0,
+                          relief="flat",
                           font=(FONT, sz(size), "bold"), padx=sz(10),
                           pady=sz(9),
                           cursor="hand2",
@@ -1402,16 +1490,16 @@ class Choice(tk.Frame):
     def draw(self):
         for opt, b in self.btns.items():
             sel = opt == self.var.get()
-            b.config(bg=BLUE if sel else "#e3e8ef",
-                     fg="white" if sel else "#1a1a1a",
-                     activebackground="#1976d2" if sel else "#cfd8e3",
-                     activeforeground="white" if sel else "#1a1a1a")
+            b.config(bg=BLUE if sel else "#e9edfb",
+                     fg="white" if sel else "#3730a3",
+                     activebackground="#6366f1" if sel else "#dbe2fb",
+                     activeforeground="white" if sel else "#1e293b")
 
 
 class Dialog(tk.Toplevel):
     """Base for big, touch-friendly dialogs."""
 
-    BG = "#f4f6f9"
+    BG = "#f4f6fd"
 
     def __init__(self, parent, title):
         super().__init__(parent)
@@ -1422,6 +1510,7 @@ class Dialog(tk.Toplevel):
         self.result = None
         self.foot = tk.Frame(self, bg=self.BG, padx=16, pady=12)
         self.foot.pack(side="bottom", fill="x")    # OK/Cancel always visible
+        gradient_strip(self, 5).pack(side="top", fill="x")
         topbar = tk.Frame(self, bg=self.BG, padx=16, pady=(8))
         topbar.pack(side="top", fill="x")
         keyboard_button(topbar, size=12).pack(side="right")
@@ -1489,7 +1578,7 @@ class Dialog(tk.Toplevel):
             bh = max(1, self.body.winfo_reqheight())
             self.canvas.yview_moveto(max(0.0, self._f0 - dy / bh))
 
-    def label(self, master, text, size=12, bold=True, fg="#1a1a1a"):
+    def label(self, master, text, size=12, bold=True, fg="#1e293b"):
         return tk.Label(master, text=text, bg=self.BG, fg=fg, anchor="w",
                         justify="left",
                         font=(FONT, sz(size), "bold" if bold else "normal"))
@@ -1499,7 +1588,7 @@ class Dialog(tk.Toplevel):
         big_button(f, "✔  OK", self.ok, bg=GREEN, abg=GREEN_A, size=14,
                    pady=12).pack(side="left", fill="x", expand=True,
                                  padx=(0, 6))
-        big_button(f, "Cancel", self.destroy, bg=GREY, abg="#bdbdbd",
+        big_button(f, "Cancel", self.destroy, bg=GREY, abg="#a5b4c8",
                    size=14, pady=12).pack(side="left", fill="x",
                                           expand=True)
 
@@ -1630,7 +1719,7 @@ class Dialog(tk.Toplevel):
         big_button(row, "▭  Draw box on screen",
                    lambda: self.draw_box_into(self.x, self.y, self.aw,
                                               self.ah, after),
-                   bg="#6a1b9a", abg="#8e24aa", size=size, pady=8
+                   bg="#0891b2", abg="#06b6d4", size=size, pady=8
                    ).pack(side="left", fill="x", expand=True, padx=(0, 4))
         soft_button(row, "👁 Show box",
                     lambda: self.show_box(self.x, self.y, self.aw, self.ah),
@@ -1755,12 +1844,48 @@ class Dialog(tk.Toplevel):
             if res:
                 var.set(res)
 
-        big_button(b, "✉  Gmail search", gmail, bg="#c62828",
+        big_button(b, "✉  Gmail search", gmail, bg="#e11d48",
                    abg="#b71c1c", size=11, pady=6
                    ).pack(side="right")
         self._gmail_open = gmail
         return r
 
+
+
+class AccountDialog(Dialog):
+    """One account for a Group's "run for each account" list."""
+
+    def __init__(self, parent, acc=None):
+        super().__init__(parent, "Account")
+        acc = acc or {}
+        b = self.body
+        self.label(b, "Links in the group open with this account.",
+                   size=11, bold=False, fg="#555").pack(anchor="w")
+        self.browser_rows(b, acc).pack(fill="x")
+        self.gm = tk.StringVar(value=str(acc.get("gmail", "")))
+        self.label(b, "Gmail account (for Gmail links):").pack(
+            anchor="w", pady=(10, 0))
+        Choice(b, self.gm, ["", "0", "1", "2", "3", "4", "5", "6", "7"],
+               cols=9, size=11,
+               labels=["keep", "u/0", "u/1", "u/2", "u/3", "u/4", "u/5",
+                       "u/6", "u/7"]).pack(fill="x", pady=(2, 2))
+        er = tk.Frame(b, bg=self.BG)
+        er.pack(fill="x", pady=(2, 0))
+        self.label(er, "or number / email:  ", bold=False).pack(side="left")
+        tk.Entry(er, textvariable=self.gm, font=(FONT, sz(13)),
+                 **FIELD).pack(side="left", fill="x",
+                                            expand=True, ipady=sz(4))
+        self.label(b, "keep = use the account written in the link",
+                   size=10, bold=False, fg="#666").pack(anchor="w")
+        self.footer()
+
+    def ok(self):
+        a = dict(self.browser_opts())
+        a.pop("new_window", None)
+        a.pop("private", None)
+        a["gmail"] = self.gm.get().strip().replace("u/", "")
+        self.result = a
+        self.destroy()
 
 
 class GmailDialog(Dialog):
@@ -1788,7 +1913,7 @@ class GmailDialog(Dialog):
         self.erow = tk.Frame(b, bg=self.BG)
         self.label(self.erow, "Email:  ").pack(side="left")
         ee = tk.Entry(self.erow, textvariable=self.email,
-                      font=(FONT, sz(13)), relief="solid", bd=1)
+                      font=(FONT, sz(13)), **FIELD)
         ee.pack(side="left", fill="x", expand=True, ipady=sz(5))
         soft_button(self.erow, "⌨", lambda: (ee.focus_set(),
                                              open_touch_keyboard()),
@@ -1804,7 +1929,7 @@ class GmailDialog(Dialog):
         tf = tk.Frame(b, bg=self.BG)
         tf.pack(fill="x", pady=(2, 2))
         self.text = tk.Text(tf, height=5, width=36, font=(FONT, sz(13)),
-                            relief="solid", bd=1, wrap="word")
+                            **FIELD, wrap="word")
         self.text.pack(side="left", fill="x", expand=True)
         self.text.insert("1.0", "\n".join(old["words"]))
         side = tk.Frame(tf, bg=self.BG)
@@ -2049,7 +2174,7 @@ class StepDialog(Dialog):
         nr.pack(fill="x", pady=(0, 8))
         self.label(nr, "Name:  ").pack(side="left")
         ne = tk.Entry(nr, textvariable=self.name, font=(FONT, sz(14)),
-                      relief="solid", bd=1)
+                      **FIELD)
         ne.pack(side="left", fill="x", expand=True, ipady=sz(6))
         soft_button(nr, "⌨", lambda: (ne.focus_set(), open_touch_keyboard()),
                     size=13, padx=12, pady=4).pack(side="left", padx=(6, 0))
@@ -2140,7 +2265,7 @@ class StepDialog(Dialog):
                cols=4).pack(fill="x", pady=(2, 4))
         self.pat_row = tk.Frame(rd, bg=self.BG)
         pe = tk.Entry(self.pat_row, textvariable=self.pattern,
-                      font=(FONT, sz(14)), relief="solid", bd=1)
+                      font=(FONT, sz(14)), **FIELD)
         pe.pack(side="left", fill="x", expand=True, ipady=sz(6))
         soft_button(self.pat_row, "⌨",
                     lambda: (pe.focus_set(), open_touch_keyboard()),
@@ -2187,7 +2312,7 @@ class StepDialog(Dialog):
         kr = tk.Frame(fp, bg=self.BG)
         kr.pack(fill="x", pady=(2, 4))
         ke = tk.Entry(kr, textvariable=self.f_kw, font=(FONT, sz(14)),
-                      relief="solid", bd=1)
+                      **FIELD)
         ke.pack(side="left", fill="x", expand=True, ipady=sz(6))
         soft_button(kr, "⌨", lambda: (ke.focus_set(), open_touch_keyboard()),
                     size=13, padx=12, pady=4).pack(side="left", padx=(6, 0))
@@ -2246,7 +2371,7 @@ class StepDialog(Dialog):
         self.f_word_row = tk.Frame(fa, bg=self.BG)
         self.label(self.f_word_row, "   next to: ").pack(side="left")
         tk.Entry(self.f_word_row, textvariable=self.f_near,
-                 font=(FONT, sz(13)), relief="solid", bd=1
+                 font=(FONT, sz(13)), **FIELD
                  ).pack(side="left", fill="x", expand=True, ipady=sz(5))
         self.f_which.trace_add("write", lambda *a: self._show_find())
         self.f_click_lbl = self.label(fa, "Click:")
@@ -2282,7 +2407,7 @@ class StepDialog(Dialog):
         ckr = tk.Frame(cp, bg=self.BG)
         ckr.pack(fill="x", pady=(2, 2))
         cke = tk.Entry(ckr, textvariable=self.f_kw, font=(FONT, sz(14)),
-                       relief="solid", bd=1)
+                       **FIELD)
         cke.pack(side="left", fill="x", expand=True, ipady=sz(6))
         soft_button(ckr, "⌨", lambda: (cke.focus_set(), open_touch_keyboard()),
                     size=13, padx=12, pady=4).pack(side="left", padx=(6, 0))
@@ -2301,7 +2426,7 @@ class StepDialog(Dialog):
         nr2.pack(fill="x", pady=(6, 0))
         self.label(nr2, "📥 Save it as: ").pack(side="left")
         tk.Entry(nr2, textvariable=self.c_name, font=(FONT, sz(14)),
-                 relief="solid", bd=1, width=10).pack(side="left", ipady=sz(5))
+                 **FIELD, width=10).pack(side="left", ipady=sz(5))
         self.label(nr2, "  (one word)", size=10, bold=False,
                    fg="#666").pack(side="left")
         ct = tk.Frame(cp, bg=self.BG)
@@ -2328,7 +2453,7 @@ class StepDialog(Dialog):
         self.c_n_row = tk.Frame(self.c_use_box, bg=self.BG)
         self.label(self.c_n_row, "   N = ").pack(side="left")
         tk.Entry(self.c_n_row, textvariable=self.c_formula,
-                 font=(FONT, sz(14)), relief="solid", bd=1, width=14
+                 font=(FONT, sz(14)), **FIELD, width=14
                  ).pack(side="left", ipady=sz(5))
         self.c_n_hint = self.label(self.c_use_box, "", size=10, bold=False,
                                    fg="#666")
@@ -2386,6 +2511,65 @@ class StepDialog(Dialog):
                    fg="#666").pack(anchor="w")
         self.g_refresh()
 
+        # --- run for each account
+        self.accounts = json.loads(json.dumps(s.get("accounts", [])))
+        self.acc_close = tk.BooleanVar(value=bool(s.get("acc_close", False)))
+        ab = tk.Frame(gp, bg="#eef4ff", padx=sz(10), pady=sz(8),
+                      highlightbackground="#c5d6f5", highlightthickness=1)
+        ab.pack(fill="x", pady=(10, 4))
+        self.label(ab, "👥  Run for each account (optional)", size=12
+                   ).pack(anchor="w")
+        self.label(ab, "The whole group runs once per account. Links inside "
+                       "open in that account's browser profile, and Gmail "
+                       "links switch to its Gmail account.", size=10,
+                   bold=False, fg="#555").pack(anchor="w", fill="x")
+        af = tk.Frame(ab, bg=ab["bg"])
+        af.pack(fill="x", pady=4)
+        self.atree = ttk.Treeview(af, columns=("n", "acc"), show="headings",
+                                  height=4, selectmode="browse")
+        self.atree.heading("n", text="#")
+        self.atree.heading("acc", text="Account")
+        self.atree.column("n", width=sz(34), anchor="center", stretch=False)
+        self.atree.column("acc", width=sz(380), anchor="w", stretch=True)
+        asb = ttk.Scrollbar(af, orient="vertical", command=self.atree.yview)
+        self.atree.configure(yscrollcommand=asb.set)
+        self.atree.pack(side="left", fill="x", expand=True)
+        asb.pack(side="right", fill="y")
+        self.atree.bind("<Double-1>", lambda e: self.a_edit())
+        r1 = tk.Frame(ab, bg=ab["bg"])
+        r1.pack(fill="x")
+        for k_, (t_, cmd) in enumerate((("➕ Add", self.a_add),
+                                        ("✏ Edit", self.a_edit),
+                                        ("🗑 Delete", self.a_delete),
+                                        ("✖ Clear all", self.a_clear))):
+            soft_button(r1, t_, cmd, size=10, padx=3).grid(
+                row=0, column=k_, sticky="ew", padx=2, pady=2)
+            r1.columnconfigure(k_, weight=1, uniform="a")
+        r2 = tk.Frame(ab, bg=ab["bg"])
+        r2.pack(fill="x")
+        soft_button(r2, "➕ All Chrome profiles",
+                    lambda: self.a_all("Chrome"), size=10, padx=3
+                    ).grid(row=0, column=0, sticky="ew", padx=2, pady=2)
+        soft_button(r2, "➕ All Edge profiles",
+                    lambda: self.a_all("Edge"), size=10, padx=3
+                    ).grid(row=0, column=1, sticky="ew", padx=2, pady=2)
+        r2.columnconfigure(0, weight=1, uniform="b")
+        r2.columnconfigure(1, weight=1, uniform="b")
+        r3 = tk.Frame(ab, bg=ab["bg"])
+        r3.pack(fill="x", pady=(2, 0))
+        self.a_n = tk.StringVar(value="5")
+        self.label(r3, "Gmail accounts in one browser: ", bold=False
+                   ).pack(side="left")
+        NumField(r3, self.a_n, step=1, width=3).pack(side="left")
+        soft_button(r3, "➕ Add u/0 … u/N", self.a_gmail_n, size=10, padx=6
+                    ).pack(side="left", padx=6)
+        Toggle(ab, "Close the browser window after each account "
+                   "(Ctrl+Shift+W)", self.acc_close).pack(fill="x",
+                                                          pady=(4, 0))
+        self.label(ab, "In links you can also write {account} and {profile}.",
+                   size=10, bold=False, fg="#666").pack(anchor="w")
+        self.a_refresh()
+
         # --- paste panel
         pp = self.paste_panel = tk.Frame(self.area, bg=self.BG)
         self.p_toggle = Toggle(pp, "Click a spot first (e.g. the text box)",
@@ -2411,7 +2595,7 @@ class StepDialog(Dialog):
 
         self.p_fixed = tk.Frame(pp, bg=self.BG)
         self.p_textbox = tk.Text(self.p_fixed, height=3, font=(FONT, sz(13)),
-                                 relief="solid", bd=1, wrap="word")
+                                 **FIELD, wrap="word")
         self.p_textbox.insert("1.0", self.p_text0)
         self.p_textbox.pack(fill="x")
 
@@ -2463,7 +2647,7 @@ class StepDialog(Dialog):
         self.p_def_row = tk.Frame(self.p_ocr, bg=self.BG)
         self.label(self.p_def_row, "Default: ").pack(side="left")
         tk.Entry(self.p_def_row, textvariable=self.p_default,
-                 font=(FONT, sz(13)), relief="solid", bd=1
+                 font=(FONT, sz(13)), **FIELD
                  ).pack(side="left", fill="x", expand=True, ipady=sz(5))
         self.p_nomatch.trace_add("write", lambda *a: self._show_paste())
         self.p_tip = self.label(self.p_ocr, "Tip: {read} = the text it read, "
@@ -2710,6 +2894,66 @@ class StepDialog(Dialog):
         sel = self.gtree.selection()
         return int(sel[0]) if sel else None
 
+    # ----- accounts list of a group
+    def a_refresh(self, select=None):
+        self.atree.delete(*self.atree.get_children())
+        for k, a in enumerate(self.accounts):
+            self.atree.insert("", "end", iid=str(k),
+                              values=(k + 1, account_text(a)))
+        if select is not None and 0 <= select < len(self.accounts):
+            self.atree.selection_set(str(select))
+            self.atree.see(str(select))
+
+    def _a_sel(self):
+        sel = self.atree.selection()
+        return int(sel[0]) if sel else None
+
+    def a_add(self):
+        a = AccountDialog(self).run()
+        if a:
+            self.accounts.append(a)
+            self.a_refresh(len(self.accounts) - 1)
+
+    def a_edit(self):
+        i = self._a_sel()
+        if i is None:
+            return
+        a = AccountDialog(self, self.accounts[i]).run()
+        if a:
+            self.accounts[i] = a
+            self.a_refresh(i)
+
+    def a_delete(self):
+        i = self._a_sel()
+        if i is not None:
+            del self.accounts[i]
+            self.a_refresh(min(i, len(self.accounts) - 1))
+
+    def a_clear(self):
+        if self.accounts and messagebox.askyesno(
+                "Accounts", "Remove all accounts from the list?",
+                parent=self):
+            self.accounts = []
+            self.a_refresh()
+
+    def a_all(self, br):
+        profs = browser_profiles(br)
+        if not profs:
+            messagebox.showinfo("Accounts", f"No {br} profiles were found on "
+                                "this PC.", parent=self)
+            return
+        for d, nm in profs:
+            self.accounts.append({"browser": br, "profile_dir": d,
+                                  "profile_name": nm, "gmail": ""})
+        self.a_refresh(len(self.accounts) - 1)
+
+    def a_gmail_n(self):
+        n = max(1, min(50, int(fnum(self.a_n.get(), 5))))
+        for k in range(n):
+            self.accounts.append({"browser": "", "profile_dir": "",
+                                  "profile_name": "", "gmail": str(k)})
+        self.a_refresh(len(self.accounts) - 1)
+
     def g_add(self):
         base = {"type": "click", "x": 0, "y": 0, "button": "Left",
                 "times": 1, "tmin": 0.5, "tmax": 1, "amin": 0, "amax": 1}
@@ -2872,6 +3116,9 @@ class StepDialog(Dialog):
                                      parent=self)
                 return
             st["steps"] = self.g_steps
+            if self.accounts:
+                st["accounts"] = self.accounts
+                st["acc_close"] = self.acc_close.get()
         if k in ("click", "key", "group"):
             tmin, tmax = sorted((max(0, fnum(self.tmin.get())),
                                  max(0, fnum(self.tmax.get()))))
@@ -3107,7 +3354,7 @@ class NameDialog(Dialog):
         r = tk.Frame(self.body, bg=self.BG)
         r.pack(fill="x", pady=(2, 4))
         e = tk.Entry(r, textvariable=self.var, font=(FONT, sz(15)),
-                     relief="solid", bd=1, width=26)
+                     **FIELD, width=26)
         e.pack(side="left", fill="x", expand=True, ipady=sz(8))
         soft_button(r, "⌨", lambda: (e.focus_set(), open_touch_keyboard()),
                     size=13, padx=12, pady=6).pack(side="left", padx=(6, 0))
@@ -3168,7 +3415,7 @@ class SeqListDialog(Dialog):
         for c in range(3):
             g.columnconfigure(c, weight=1, uniform="b")
         self.info = self.label(self.body, "", size=10, bold=False,
-                               fg="#2e7d32")
+                               fg="#059669")
         self.info.pack(anchor="w", pady=(4, 0))
         self.refresh(app.cur)
         self.footer()
@@ -3332,7 +3579,7 @@ class SeqListDialog(Dialog):
                               ensure_ascii=False)
                 self.info.config(text=f"✔ Saved {len(self.app.seqs)} "
                                       f"sequences to {os.path.basename(path)}",
-                                 fg="#2e7d32")
+                                 fg="#059669")
             except Exception as e:
                 self.info.config(text=f"✖ Could not save: {e}", fg=RED)
 
@@ -3345,7 +3592,7 @@ class SeqListDialog(Dialog):
                 with open(path, encoding="utf-8") as f:
                     k = self._add_seqs(json.load(f))
                 self.info.config(text=f"✔ Imported {k} sequences",
-                                 fg="#2e7d32")
+                                 fg="#059669")
             except Exception as e:
                 self.info.config(text=f"✖ Could not import: {e}", fg=RED)
 
@@ -3355,12 +3602,12 @@ class SeqListDialog(Dialog):
                                          ensure_ascii=False))
         self.info.config(text=f"✔ Copied {len(self.app.seqs)} sequences - "
                               "paste them on another PC or in a message",
-                         fg="#2e7d32")
+                         fg="#059669")
 
     def paste_all(self):
         try:
             k = self._add_seqs(json.loads(self.clipboard_get()))
-            self.info.config(text=f"✔ Pasted {k} sequences", fg="#2e7d32")
+            self.info.config(text=f"✔ Pasted {k} sequences", fg="#059669")
         except Exception as e:
             self.info.config(text=f"✖ Clipboard has no sequences ({e})",
                              fg=RED)
@@ -3381,7 +3628,7 @@ class ProjectsDialog(Dialog):
         self.label(self.body, "Each project is saved as its own file:",
                    bold=False, fg="#555").pack(anchor="w")
         self.label(self.body, PROJECTS_DIR, size=10, bold=False,
-                   fg="#1565c0").pack(anchor="w")
+                   fg="#4f46e5").pack(anchor="w")
         fr = tk.Frame(self.body, bg=self.BG)
         fr.pack(fill="both", expand=True, pady=6)
         self.tv = ttk.Treeview(fr, columns=("name", "seqs", "changed"),
@@ -3410,14 +3657,14 @@ class ProjectsDialog(Dialog):
         for c in range(4):
             g.columnconfigure(c, weight=1, uniform="b")
         self.info = self.label(self.body, "", size=10, bold=False,
-                               fg="#2e7d32")
+                               fg="#059669")
         self.info.pack(anchor="w", pady=(4, 0))
         self.refresh(app.project)
         self.footer()
         self.foot.winfo_children()[0].config(text="✔  Open")
 
     def msg(self, text, ok=True):
-        self.info.config(text=text, fg="#2e7d32" if ok else RED)
+        self.info.config(text=text, fg="#059669" if ok else RED)
 
     def sel(self):
         s = self.tv.selection()
@@ -3554,7 +3801,7 @@ class RecordDoneDialog(Dialog):
         t = sum(s["type"] == "paste" for s in steps)
         self.label(self.body, f"Recorded {len(steps)} steps:  🖱 {c} clicks · "
                               f"⌨ {k} keys · ✍ {t} texts").pack(anchor="w")
-        box = tk.Frame(self.body, bg="white", relief="solid", bd=1)
+        box = tk.Frame(self.body, bg="white", relief="flat", bd=0, highlightthickness=2, highlightbackground="#d5dcf2")
         box.pack(fill="x", pady=6)
         for i, st in enumerate(steps[:8], 1):
             tk.Label(box, text=f"{i}. {describe(st)}   ·  then "
@@ -3573,7 +3820,7 @@ class RecordDoneDialog(Dialog):
         self.label(nr, "Group name: ").pack(side="left")
         self.name = tk.StringVar(value=f"Recorded {time.strftime('%H:%M')}")
         tk.Entry(nr, textvariable=self.name, font=(FONT, sz(13)),
-                 relief="solid", bd=1).pack(side="left", fill="x",
+                 **FIELD).pack(side="left", fill="x",
                                             expand=True, ipady=sz(5))
         self.footer()
         self.foot.winfo_children()[0].config(text="✔  Add")
@@ -3630,6 +3877,8 @@ def describe(st):
                           for q in subs[:4])
         d = (f"🗂 Group ({len(subs)} sub-step{'s' if len(subs) != 1 else ''})"
              + (f": {names}{'…' if len(subs) > 4 else ''}" if names else ""))
+        if st.get("accounts"):
+            d += f"  · 👥 for each of {len(st['accounts'])} accounts"
     elif t == "paste":
         if st.get("source") == "ocr":
             d = (f"📋 Paste by reading ({st.get('x')}, {st.get('y')}): "
@@ -3663,7 +3912,7 @@ def describe(st):
 # the app
 # ====================================================================
 class App:
-    BG = "#f4f6f9"
+    BG = "#f4f6fd"
 
     def __init__(self, root, args):
         self.root, self.args = root, args
@@ -3923,18 +4172,33 @@ class App:
         st.configure(".", font=(FONT, sz(12)), background=self.BG)
         st.configure("TFrame", background=self.BG)
         st.configure("TNotebook", background=self.BG, borderwidth=0)
+        st.configure("TNotebook", tabmargins=(0, 4, 0, 0))
         st.configure("TNotebook.Tab", font=(FONT, sz(13), "bold"),
-                     padding=(sz(18), sz(10)))
-        st.map("TNotebook.Tab", background=[("selected", "white")])
+                     padding=(sz(18), sz(10)), background="#e9edfb",
+                     foreground="#4338ca", borderwidth=0,
+                     lightcolor="#e9edfb", bordercolor=self.BG)
+        st.map("TNotebook.Tab",
+               background=[("selected", "#4f46e5"), ("active", "#dbe2fb")],
+               foreground=[("selected", "white")],
+               lightcolor=[("selected", "#4f46e5")],
+               padding=[("selected", (sz(20), sz(12)))])
         st.configure("Treeview", rowheight=sz(46), font=(FONT, sz(12)),
-                     fieldbackground="white")
+                     fieldbackground="white", background="white",
+                     foreground=INK, borderwidth=0, relief="flat")
         st.configure("Treeview.Heading", font=(FONT, sz(11), "bold"),
-                     padding=6)
-        st.map("Treeview", background=[("selected", "#bbdefb")],
-               foreground=[("selected", "#000")])
-        st.configure("Vertical.TScrollbar", arrowsize=sz(30))
+                     padding=8, background="#eef2ff", foreground="#3730a3",
+                     relief="flat", borderwidth=0)
+        st.map("Treeview.Heading", background=[("active", "#e0e7ff")])
+        st.map("Treeview", background=[("selected", "#c7d2fe")],
+               foreground=[("selected", "#1e1b4b")])
+        st.configure("Vertical.TScrollbar", arrowsize=sz(30),
+                     background="#c7d2fe", troughcolor="#eef2ff",
+                     bordercolor="#eef2ff", arrowcolor="#4338ca",
+                     lightcolor="#c7d2fe", darkcolor="#c7d2fe")
+        st.map("Vertical.TScrollbar",
+               background=[("active", "#a5b4fc")])
 
-    def _lbl(self, master, text, size=12, bold=False, fg="#1a1a1a"):
+    def _lbl(self, master, text, size=12, bold=False, fg="#1e293b"):
         return tk.Label(master, text=text, bg=self.BG, fg=fg,
                         font=(FONT, sz(size), "bold" if bold else "normal"),
                         anchor="w", justify="left")
@@ -3972,19 +4236,24 @@ class App:
 
         bot = tk.Frame(r, bg=self.BG, padx=10, pady=8)
         bot.pack(side="bottom", fill="x")      # always visible
-        topbar = tk.Frame(r, bg=self.BG, padx=8, pady=6)
+        HB = "#312e81"
+        topbar = tk.Frame(r, bg=HB, padx=10, pady=8)
         topbar.pack(side="top", fill="x")
+        gradient_strip(r, 5).pack(side="top", fill="x")
+        tk.Label(topbar, text="⌨ KeyPresser", bg=HB, fg="white",
+                 font=(FONT, sz(15), "bold")).pack(side="left",
+                                                    padx=(2, 10))
         self.proj_btn = big_button(topbar, f"📁  {self.project}  ▾",
-                                   self.open_projects, bg="#37474f",
-                                   abg="#455a64", size=12, padx=12, pady=7)
+                                   self.open_projects, bg="#4f46e5",
+                                   abg="#6366f1", size=12, padx=12, pady=7)
         self.proj_btn.pack(side="left")
-        tk.Label(topbar, text="", bg=self.BG, fg="#37474f",
-                 font=(FONT, sz(14), "bold")).pack(side="left")
         keyboard_button(topbar).pack(side="right")
-        soft_button(topbar, "⛶", self.toggle_zoom, size=13, padx=10, pady=5
-                    ).pack(side="right", padx=(0, 6))
-        soft_button(topbar, f"Aa  {self.ui_size}", self.next_ui_size,
-                    size=11, padx=12, pady=7).pack(side="right", padx=(0, 6))
+        big_button(topbar, "⛶", self.toggle_zoom, bg="#4338ca",
+                   abg="#6366f1", size=13, padx=10, pady=5
+                   ).pack(side="right", padx=(0, 6))
+        big_button(topbar, f"Aa  {self.ui_size}", self.next_ui_size,
+                   bg="#4338ca", abg="#6366f1", size=11, padx=12, pady=7
+                   ).pack(side="right", padx=(0, 6))
         self.nb = ttk.Notebook(r)
         self.nb.pack(fill="both", expand=True, padx=8, pady=(8, 0))
         self.nb.bind("<<NotebookTabChanged>>",
@@ -3995,10 +4264,10 @@ class App:
         self.nb.add(sq, text=" ▶ Sequence ")
         top = tk.Frame(sq, bg=self.BG)
         top.pack(fill="x", pady=(0, 4))
-        self.seq_btn = big_button(top, "", self.open_seq_list, bg="#37474f",
-                                  abg="#455a64", size=14, pady=10)
+        self.seq_btn = big_button(top, "", self.open_seq_list, bg="#7c3aed",
+                                  abg="#8b5cf6", size=14, pady=10)
         self.seq_btn.pack(side="left", fill="x", expand=True)
-        big_button(top, "➕ New", self.new_seq, bg="#37474f", abg="#455a64",
+        big_button(top, "➕ New", self.new_seq, bg="#7c3aed", abg="#8b5cf6",
                    size=13, pady=10).pack(side="left", padx=(6, 0))
         self._lbl(sq, "Steps run from top to bottom, then start again.",
                   fg="#555").pack(anchor="w")
@@ -4016,7 +4285,7 @@ class App:
         fr.pack(fill="both", expand=True, pady=(6, 0))
         self.grip = tk.Label(low, text="═══   ⇕  drag here to make the list "
                                       "bigger / smaller   ═══",
-                             bg="#dfe5ec", fg="#555", font=(FONT, sz(9)),
+                             bg="#e0e7ff", fg="#555", font=(FONT, sz(9)),
                              cursor="sb_v_double_arrow", pady=sz(4))
         self.grip.pack(fill="x", pady=(0, 6))
         self.grip.bind("<ButtonPress-1>", self._grip_press)
@@ -4178,7 +4447,7 @@ class App:
                                     abg=GREEN_A, size=17, pady=14)
         self.start_btn.pack(side="left", fill="x", expand=True)
         self.pause_btn = big_button(sr, "⏸  PAUSE", self.toggle_pause,
-                                    bg="#ef6c00", abg="#fb8c00", size=15,
+                                    bg="#f97316", abg="#fb923c", size=15,
                                     pady=14)
         self.pause_btns = [self.pause_btn]
         if self.running():
@@ -4289,8 +4558,9 @@ class App:
         self._update_seq_btn()
         self._update_start_text()
         self.stree.delete(*self.stree.get_children())
+        self._stripes()
         for i, st in enumerate(self.steps):
-            self.stree.insert("", "end", iid=str(i), values=(
+            self.stree.insert("", "end", iid=str(i), tags=("odd" if i % 2 else "even",), values=(
                 i + 1, st.get("name", ""), describe(st),
                 "Once" if st.get("run") == "once" else "Every",
                 span(st.get("amin", 0), st.get("amax", 0)) + " s"))
@@ -4298,10 +4568,15 @@ class App:
             self.stree.selection_set(str(select))
             self.stree.see(str(select))
 
+    def _stripes(self):
+        for tv in (self.stree, self.tree, self.ltree):
+            tv.tag_configure("odd", background="#f6f7ff")
+            tv.tag_configure("even", background="white")
+
     def _refresh_points(self):
         self.tree.delete(*self.tree.get_children())
         for i, p in enumerate(self.points):
-            self.tree.insert("", "end", iid=str(i), values=(
+            self.tree.insert("", "end", iid=str(i), tags=("odd" if i % 2 else "even",), values=(
                 i + 1, f"{p['x']}, {p['y']}", p.get("click", "Left"),
                 span(p["min"], p["max"])))
 
@@ -4310,7 +4585,7 @@ class App:
         for i, l in enumerate(self.links):
             when = ("Once" if l["mode"] == "once"
                     else f"Every {span(l['min'], l['max'])}s")
-            self.ltree.insert("", "end", iid=str(i),
+            self.ltree.insert("", "end", iid=str(i), tags=("odd" if i % 2 else "even",),
                               values=(i + 1, l["url"], when))
 
     def _track_mouse(self):
@@ -4451,7 +4726,7 @@ class App:
                    bg=GREEN, abg=GREEN_A, size=14, pady=10
                    ).pack(side="left", fill="x", expand=True, padx=(0, 6))
         big_button(br, "✖ Cancel", lambda: self.stop_recording(False),
-                   bg=GREY, abg="#bdbdbd", size=12, pady=10
+                   bg=GREY, abg="#a5b4c8", size=12, pady=10
                    ).pack(side="left")
         tk.Label(w, text="F8 = stop", bg=BG, fg="#ffab91",
                  font=(FONT, sz(9))).pack(pady=(0, 6))
@@ -5051,7 +5326,7 @@ class App:
         self.mi_cd_num = tk.Label(top, text="", bg=PANEL, fg="#ffd54f",
                                   font=(FONT, sz(20), "bold"))
         self.mi_cd_num.pack(side="right")
-        self.mi_bar = tk.Canvas(cd, height=sz(7), bg="#37474f",
+        self.mi_bar = tk.Canvas(cd, height=sz(7), bg="#7c3aed",
                                 highlightthickness=0, width=W - sz(32))
         self.mi_bar.pack(fill="x", padx=8, pady=(2, 8))
 
@@ -5077,8 +5352,8 @@ class App:
 
         br = self.mi_buttons = tk.Frame(m, bg=BG)
         br.pack(fill="x", padx=8, pady=8)
-        pb = big_button(br, "⏸  PAUSE", self.toggle_pause, bg="#ef6c00",
-                        abg="#fb8c00", size=14, padx=10, pady=11)
+        pb = big_button(br, "⏸  PAUSE", self.toggle_pause, bg="#f97316",
+                        abg="#fb923c", size=14, padx=10, pady=11)
         pb.pack(side="left", fill="x", expand=True, padx=(0, 6))
         self.pause_btns.append(pb)
         big_button(br, "■  STOP", self.stop.set, bg=RED, abg=RED_A,
@@ -5289,8 +5564,8 @@ class App:
         for b in list(self.pause_btns):
             try:
                 b.config(text="▶  RESUME" if paused else "⏸  PAUSE",
-                         bg=GREEN if paused else "#ef6c00",
-                         activebackground=GREEN_A if paused else "#fb8c00")
+                         bg=GREEN if paused else "#f97316",
+                         activebackground=GREEN_A if paused else "#fb923c")
             except Exception:
                 self.pause_btns.remove(b)
 
@@ -5573,23 +5848,65 @@ class App:
                                   f"{'click' if t == 'click' else 'key'}"
                                   f" {k + 2} of {times}")
             elif t == "group":
-                for k in range(times):
-                    if self.stop.is_set():
+                accs = st.get("accounts") or [None]
+                prev_acct = ctx.get("acct")
+                for ai, acc in enumerate(accs):
+                    if self.stop.is_set() or sig:
                         break
-                    self.log(f"seq {loop} {sid} group {k + 1}/{times}")
-                    sig = self.exec_steps(st.get("steps", []), ctx, f"{sid}.")
-                    if sig:
-                        break
-                    if k < times - 1:
+                    if acc is not None:
+                        ctx["acct"] = acc
+                        self.log(f"seq {loop} {sid} account {ai + 1}/"
+                                 f"{len(accs)} {account_text(acc)}")
+                        self.q.put(("status", f"{label} · 👥 account "
+                                              f"{ai + 1}/{len(accs)}: "
+                                              f"{account_text(acc)}"))
+                        self.q.put(("live", {
+                            "step": f"📂 {ctx['sname']}  ·  Step {sid}  ·  "
+                                    f"👥 Account {ai + 1}/{len(accs)}",
+                            "desc": account_text(acc)}))
+                    for k in range(times):
+                        if self.stop.is_set():
+                            break
+                        self.log(f"seq {loop} {sid} group {k + 1}/{times}")
+                        sig = self.exec_steps(st.get("steps", []), ctx,
+                                              f"{sid}.")
+                        if sig:
+                            break
+                        if k < times - 1:
+                            self.wait(random.uniform(st.get("tmin", 0),
+                                                     st.get("tmax", 0)),
+                                      f"gap before group repeat {k + 2} of "
+                                      f"{times}")
+                    if acc is not None and st.get("acc_close") \
+                            and not self.stop.is_set():
+                        self.gate()
+                        self.press_key("Ctrl+Shift+W (close window)")
+                        self.log(f"seq {loop} {sid} closewindow")
+                        self.wait(1.0, "closing window")
+                    if acc is not None and ai < len(accs) - 1 and not sig:
                         self.wait(random.uniform(st.get("tmin", 0),
                                                  st.get("tmax", 0)),
-                                  f"gap before group repeat {k + 2} of "
-                                  f"{times}")
+                                  f"gap before account {ai + 2} of "
+                                  f"{len(accs)}")
+                ctx["acct"] = prev_acct
             elif t == "link":
                 self.gate()
-                open_link(st["url"], st)
+                url, opts = st["url"], st
+                acc = ctx.get("acct")
+                if acc:
+                    url = set_gmail_account(url, acc.get("gmail"))
+                    url = (url.replace("{account}", str(acc.get("gmail", "")))
+                           .replace("{profile}",
+                                    acc.get("profile_name", "")))
+                    if acc.get("browser"):
+                        opts = dict(st, browser=acc["browser"],
+                                    profile_dir=acc.get("profile_dir", ""),
+                                    profile_name=acc.get("profile_name", ""))
+                open_link(url, opts)
                 n["link"] += 1
-                self.log(f"seq {loop} {sid} link {st['url']}")
+                self.log(f"seq {loop} {sid} link {url}"
+                         + (f" profile {opts.get('profile_dir')}"
+                            if opts.get("profile_dir") else ""))
                 self.q.put(("count", n))
             elif t == "paste":
                 out, why, rtext = None, "", ""

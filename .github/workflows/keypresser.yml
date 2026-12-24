@@ -831,6 +831,44 @@ jobs:
           $bmp.Save("$pwd\kp_step_link_profile.png")
           $p | Stop-Process
 
+      - name: Test Group for each account (Chrome profiles + Gmail u/N)
+        shell: pwsh
+        run: |
+          Add-Type -AssemblyName System.Drawing
+          Get-Process chrome -ErrorAction SilentlyContinue | Stop-Process -Force
+          $u = "https://mail.google.com/mail/u/3/#search/in%3Aspam+finastrahub.co"
+          $accs = @(
+            @{browser="Chrome"; profile_dir="Profile 2"; profile_name="Work"; gmail="0"},
+            @{browser="Chrome"; profile_dir="Default"; profile_name="Person 1"; gmail="1"},
+            @{browser=""; profile_dir=""; profile_name=""; gmail="me@gmail.com"}
+          )
+          $sub = @(@{type="link"; name="spam"; url=$u; amin=1; amax=1})
+          $steps = @(@{type="group"; name="every account"; times=1; tmin=0.2; tmax=0.2; amin=0; amax=0; steps=$sub; accounts=$accs})
+          @{loops=1; steps=$steps} | ConvertTo-Json -Depth 8 | Set-Content seq_acc.json -Encoding utf8
+          $a = "--mode sequence --seq-file $pwd\seq_acc.json --start --no-settings --delay 1 --quit-when-done --log $pwd\acc_log.txt"
+          Start-Process dist\KeyPresser\KeyPresser.exe -ArgumentList $a -PassThru | Wait-Process -Timeout 60 -ErrorAction SilentlyContinue
+          "--- log"; Get-Content acc_log.txt
+          $links = @(Get-Content acc_log.txt | Select-String " link ")
+          if ($links.Count -ne 3) { throw "should open 3 links (one per account), got $($links.Count)" }
+          if ($links[0].Line -notmatch "mail/u/0/#search/in%3Aspam\+finastrahub\.co profile Profile 2") { throw "account 1 wrong" }
+          if ($links[1].Line -notmatch "mail/u/1/#search/in%3Aspam\+finastrahub\.co profile Default") { throw "account 2 wrong" }
+          if ($links[2].Line -notmatch "authuser=me@gmail\.com#search/in%3Aspam") { throw "account 3 wrong" }
+          Start-Sleep 2
+          Get-Process chrome -ErrorAction SilentlyContinue | Stop-Process -Force
+          "ACCOUNTS TEST PASSED"
+          $p = Start-Process dist\KeyPresser\KeyPresser.exe -ArgumentList "--no-settings --seq-file $pwd\seq_acc.json --open-step-editor 0" -PassThru
+          Start-Sleep 7
+          $bmp = New-Object System.Drawing.Bitmap 1024, 768
+          [System.Drawing.Graphics]::FromImage($bmp).CopyFromScreen(0, 0, 0, 0, [System.Drawing.Size]::new(1024, 768))
+          $bmp.Save("$pwd\kp_group_accounts.png")
+          $p | Stop-Process
+          $p = Start-Process dist\KeyPresser\KeyPresser.exe -ArgumentList "--no-settings --seq-file $pwd\tests\seq_demo.json" -PassThru
+          Start-Sleep 6
+          $bmp = New-Object System.Drawing.Bitmap 1024, 768
+          [System.Drawing.Graphics]::FromImage($bmp).CopyFromScreen(0, 0, 0, 0, [System.Drawing.Size]::new(1024, 768))
+          $bmp.Save("$pwd\kp_new_look.png")
+          $p | Stop-Process
+
       - name: Screenshot Gmail search builder
         shell: pwsh
         run: |
@@ -967,6 +1005,8 @@ jobs:
             kp_step_count.png
             kp_fullscreen_list.png
             kp_gmail_search.png
+            kp_group_accounts.png
+            kp_new_look.png
             kp_step_link_profile.png
             kp_chrome_profile.png
             kp_size_small.png
