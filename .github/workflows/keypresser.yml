@@ -649,6 +649,27 @@ jobs:
           Get-Process pwsh -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowTitle -eq "FindTest" } | Stop-Process -ErrorAction SilentlyContinue
           "SEVERAL WORDS TEST PASSED"
 
+      - name: Test variable change on If yes / If not
+        shell: pwsh
+        run: |
+          Get-Process pwsh -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowTitle -eq "FindTest" } | Stop-Process -ErrorAction SilentlyContinue
+          Remove-Item br_log.txt -ErrorAction SilentlyContinue
+          Start-Process pwsh -ArgumentList "-NoProfile -File tests\findtest.ps1" -WorkingDirectory $pwd
+          Start-Sleep 7
+          (New-Object -ComObject WScript.Shell).AppActivate("FindTest") | Out-Null
+          $c = (Get-Content findtest_pos.txt).Split(' '); $cx=[int]$c[0]; $cy=[int]$c[1]
+          $c1 = @{type="count"; by="count"; keyword="Accept"; fmode="contains"; method="uia"; save_as="N"; use="save"; op=">"; num=1; on_yes="Continue"; on_no="Stop"; yes_set=@{var="user"; op="+"; value="1"}; whole=$false; x=$cx; y=$cy; aw=480; ah=320; amin=0.1; amax=0.1}
+          $c2 = @{type="count"; by="count"; keyword="Zzzz"; fmode="contains"; method="uia"; save_as="Z"; use="save"; op=">"; num=0; on_yes="Stop"; on_no="Continue"; no_set=@{var="user"; op="formula"; value="user*10"}; whole=$false; x=$cx; y=$cy; aw=480; ah=320; amin=0.1; amax=0.1}
+          @{loops=2; vars=@{user="0"}; steps=@($c1, $c2)} | ConvertTo-Json -Depth 8 | Set-Content seq_br.json -Encoding utf8
+          $a = "--mode sequence --seq-file $pwd\seq_br.json --start --no-settings --delay 1 --quit-when-done --log $pwd\br_log.txt"
+          Start-Process dist\KeyPresser\KeyPresser.exe -ArgumentList $a -PassThru | Wait-Process -Timeout 60 -ErrorAction SilentlyContinue
+          "--- log"; Get-Content br_log.txt
+          $sets = (Get-Content br_log.txt | Select-String "branch set").Line | ForEach-Object { ($_ -split "branch set ")[1] }
+          $want = @("user=1", "user=10", "user=11", "user=110")
+          if (($sets -join ",") -ne ($want -join ",")) { throw "got $($sets -join ',') expected $($want -join ',')" }
+          Get-Process pwsh -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowTitle -eq "FindTest" } | Stop-Process -ErrorAction SilentlyContinue
+          "BRANCH VARIABLE TEST PASSED"
+
       - name: Test Draw box (drag 300,300 -> 500,420)
         shell: pwsh
         run: |

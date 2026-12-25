@@ -1516,7 +1516,20 @@ def rule_text(st):
     return f"{mm} \u201c{pat}\u201d"
 
 
+def set_text(sp):
+    nm_, o, v = sp.get("var", "?"), sp.get("op", "="), sp.get("value", "")
+    if o in ("+", "-") and str(v).strip() == "1":
+        return f"{nm_}{o}{o}"
+    return {"+": f"{nm_} += {v}", "-": f"{nm_} -= {v}"}.get(o, f"{nm_} = {v}")
+
+
 def action_text(st, ok):
+    sp = st.get("yes_set" if ok else "no_set")
+    pre = f"{set_text(sp)}, then " if sp and sp.get("var") else ""
+    return pre + _action_text(st, ok)
+
+
+def _action_text(st, ok):
     a = st.get("on_yes" if ok else "on_no", "Continue")
     if a == "Go to step":
         return f"go to step {st.get('yes_step' if ok else 'no_step', 1)}"
@@ -2682,6 +2695,16 @@ class StepDialog(Dialog):
         self.yes_step = tk.StringVar(value=str(s.get("yes_step", 1)))
         self.on_no = tk.StringVar(value=s.get("on_no", "Stop"))
         self.no_step = tk.StringVar(value=str(s.get("no_step", 1)))
+        _ops = {"+": "➕ Add", "-": "➖ Subtract", "=": "= Set to",
+                "formula": "🧮 Formula"}
+        self.br_set = {}
+        for side in ("yes", "no"):
+            sp = s.get(f"{side}_set") or {}
+            self.br_set[side] = (
+                tk.StringVar(value=_ops.get(sp.get("op"), "No change")
+                             if sp.get("var") else "No change"),
+                tk.StringVar(value=sp.get("var", "")),
+                tk.StringVar(value=str(sp.get("value", "1"))))
         first = self.seq_names[0] if self.seq_names else ""
         self.yes_seq = tk.StringVar(value=s.get("yes_seq", first))
         self.no_seq = tk.StringVar(value=s.get("no_seq", first))
@@ -2844,6 +2867,47 @@ class StepDialog(Dialog):
             var.trace_add("write", lambda *a, v=var, f=sr, q=qr, r=row:
                           self._show_goto(v, f, q, r))
             self._show_goto(var, sr, qr, row)
+            # also change a variable on this answer
+            side = "yes" if var is self.on_yes else "no"
+            vop, vnm, vval = self.br_set[side]
+            vb = tk.Frame(self.after_match, bg="#ecfeff", padx=sz(8),
+                          pady=sz(4))
+            vb.pack(fill="x", pady=(4, 0))
+            self.label(vb, "🧮 and change a variable:", size=11).pack(
+                anchor="w")
+            Choice(vb, vop, ["No change", "➕ Add", "➖ Subtract",
+                             "= Set to", "🧮 Formula"], cols=5, size=10
+                   ).pack(fill="x", pady=(2, 2))
+            vr = tk.Frame(vb, bg=vb["bg"])
+            ne = tk.Entry(vr, textvariable=vnm, width=10,
+                          font=(FONT, sz(13)), **FIELD)
+            ne.pack(side="left", ipady=sz(4))
+
+            def _pick(v_=vnm):
+                names = sorted(set(APP_VARS) | {"count"}, key=str.lower)
+                r_ = ChoicePicker(self, "Variable", "Which variable?",
+                                  names, v_.get()).run()
+                if r_:
+                    v_.set(r_)
+            soft_button(vr, "🏷▾", _pick, size=11, padx=6, pady=3
+                        ).pack(side="left", padx=(4, 8))
+            vl = self.label(vr, "", bold=False)
+            vl.pack(side="left")
+            tk.Entry(vr, textvariable=vval, width=10, font=(FONT, sz(13)),
+                     **FIELD).pack(side="left", fill="x", expand=True,
+                                   ipady=sz(4))
+
+            def _vs(*a, op_=vop, row_=vr, l_=vl, n_=vnm, v_=vval):
+                o = op_.get()
+                if o == "No change":
+                    row_.pack_forget()
+                else:
+                    row_.pack(fill="x", pady=(2, 2))
+                l_.config(text={"➕ Add": "+ ", "➖ Subtract": "- ",
+                                "= Set to": "= ", "🧮 Formula": "= "}.get(
+                    o, ""))
+            vop.trace_add("write", _vs)
+            _vs()
         self.mmode.trace_add("write", lambda *a: self._show_match())
         self._show_match()
 
@@ -3965,6 +4029,29 @@ class StepDialog(Dialog):
                 return
             st["url"] = url
             st.update(self.browser_opts())
+        if k in ("read", "find", "count"):
+            _ops = {"➕ Add": "+", "➖ Subtract": "-", "= Set to": "=",
+                    "🧮 Formula": "formula"}
+            for side, (vop, vnm, vval) in self.br_set.items():
+                st.pop(f"{side}_set", None)
+                if vop.get() == "No change":
+                    continue
+                nm_ = vnm.get().strip()
+                if not VAR_RE.match(nm_):
+                    messagebox.showerror(
+                        "Step", f"\u201c{'If yes' if side == 'yes' else 'If not'}"
+                        f"\u201d: write a variable name (like user)",
+                        parent=self)
+                    return
+                if _ops[vop.get()] == "formula":
+                    try:
+                        check_formula(vval.get())
+                    except (ValueError, SyntaxError) as e:
+                        messagebox.showerror("Step", f"Formula: {e}",
+                                             parent=self)
+                        return
+                st[f"{side}_set"] = {"var": nm_, "op": _ops[vop.get()],
+                                     "value": vval.get()}
         self.result = st
         self.destroy()
 
@@ -7019,9 +7106,29 @@ class App:
             i = nxt
         return "stop" if self.stop.is_set() else None
 
+    def apply_set(self, ctx, nm_, op, value, why=""):
+        try:
+            newv = set_var_value(op, value, ctx["vars"].get(nm_, 0),
+                                 ctx["vars"])
+        except Exception as e:
+            self.log(f"set {nm_} error {e}")
+            self.q.put(("status", f"✖ {nm_}: {e}"))
+            return None
+        ctx["vars"][nm_] = newv
+        if len(var_values(ctx["raw"].get(nm_, ""))) < 2:
+            ctx["raw"][nm_] = str(newv)
+        self.log(f"seq {ctx.get('loop', 0)} branch set {nm_}={fmt(newv)}")
+        self.q.put(("live", {"vars": dict(ctx["vars"])}))
+        self.q.put(("status", f"{why}🧮 {nm_} = {fmt(newv)}"))
+        return newv
+
     def _branch(self, st, ok, ctx, steps, nxt, who):
         """Apply a Read / Find result. Returns (ret, sig, nxt): if ret is
         set, the step list must return it right away."""
+        sp = st.get("yes_set" if ok else "no_set")
+        if sp and sp.get("var"):
+            self.apply_set(ctx, sp["var"], sp.get("op", "="),
+                           sp.get("value", ""), f"{who} → ")
         act = st.get("on_yes" if ok else "on_no", "Continue")
         sel_seq = st.get("yes_seq" if ok else "no_seq")
         if act == "Stop":
