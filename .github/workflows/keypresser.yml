@@ -971,6 +971,44 @@ jobs:
           Remove-Item "$d\projects" -Recurse -ErrorAction SilentlyContinue
           Remove-Item "$d\keypresser_settings.json" -ErrorAction SilentlyContinue
 
+      - name: Test If var -> Open project, and browser/profile from variables
+        shell: pwsh
+        run: |
+          $d = "dist\KeyPresser"
+          Remove-Item "$d\projects" -Recurse -ErrorAction SilentlyContinue
+          Remove-Item "$d\keypresser_settings.json", if_log.txt, prof_log.txt -ErrorAction SilentlyContinue
+          New-Item -ItemType Directory -Force "$d\projects" | Out-Null
+          $inc = @{type="set"; var="user"; op_set="+"; value="1"; amin=0.1; amax=0.1}
+          $iff = @{type="if"; var="user"; op="="; value="{last}"; on_yes="Open project"; yes_project="If B"; on_no="Continue"; amin=0.1; amax=0.1}
+          @{cur=0; pvars=@{user="0"; last="3"}; seqs=@(@{name="A main"; loops="0"; steps=@($inc, $iff)})} | ConvertTo-Json -Depth 8 | Set-Content "$d\projects\If A.json" -Encoding utf8
+          $kb = @{type="key"; key="Right Arrow (next)"; name="B key"; amin=0.2; amax=0.2}
+          @{cur=0; seqs=@(@{name="B main"; loops="1"; steps=@($kb)})} | ConvertTo-Json -Depth 8 | Set-Content "$d\projects\If B.json" -Encoding utf8
+          $a = "--project ""If A"" --mode sequence --start --delay 1 --quit-when-done --log $pwd\if_log.txt"
+          Start-Process "$d\KeyPresser.exe" -ArgumentList $a -PassThru | Wait-Process -Timeout 60 -ErrorAction SilentlyContinue
+          "--- log"; Get-Content if_log.txt
+          $ifs = @(Get-Content if_log.txt | Select-String " if user=")
+          if ($ifs.Count -ne 3) { throw "expected 3 checks (user 1,2,3), got $($ifs.Count)" }
+          if ($ifs[2].Line -notmatch "user=3 = 3 yes") { throw "3rd check should be yes" }
+          if (-not (Get-Content if_log.txt | Select-String "project opened If B")) { throw "If B was not opened" }
+          if (@(Get-Content if_log.txt | Select-String " key ").Count -ne 1) { throw "If B should press 1 key" }
+          "IF VAR OPEN PROJECT TEST PASSED"
+          Remove-Item "$d\projects" -Recurse -ErrorAction SilentlyContinue
+          Remove-Item "$d\keypresser_settings.json" -ErrorAction SilentlyContinue
+          Get-Process chrome -ErrorAction SilentlyContinue | Stop-Process -Force
+          $lk = @{type="link"; name="site"; url="https://example.com/{profile}"; browser="{browser}"; profile_dir="{profile}"; profile_name="{profile}"; amin=0.5; amax=0.5}
+          $g = @{type="group"; name="each profile"; times=1; foreach="profile"; tmin=0.2; tmax=0.2; amin=0; amax=0; steps=@($lk)}
+          @{loops=1; vars=@{browser="Chrome"; profile="Work, Person 1"}; steps=@($g)} | ConvertTo-Json -Depth 8 | Set-Content seq_prof_var.json -Encoding utf8
+          $a = "--mode sequence --seq-file $pwd\seq_prof_var.json --start --no-settings --delay 1 --quit-when-done --log $pwd\prof_log.txt"
+          Start-Process "$d\KeyPresser.exe" -ArgumentList $a -PassThru | Wait-Process -Timeout 60 -ErrorAction SilentlyContinue
+          "--- log"; Get-Content prof_log.txt
+          $L = @(Get-Content prof_log.txt | Select-String " link ")
+          if ($L.Count -ne 2) { throw "expected 2 links" }
+          if ($L[0].Line -notmatch "profile Profile 2 browser Chrome") { throw "Work should open Profile 2 in Chrome" }
+          if ($L[1].Line -notmatch "profile Default browser Chrome") { throw "Person 1 should open Default in Chrome" }
+          Start-Sleep 2
+          Get-Process chrome -ErrorAction SilentlyContinue | Stop-Process -Force
+          "PROFILE VARIABLE TEST PASSED"
+
       - name: Test Group for each account (Chrome profiles + Gmail u/N)
         shell: pwsh
         run: |

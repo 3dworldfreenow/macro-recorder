@@ -444,16 +444,37 @@ def browser_profiles(name):
     return sorted(out, key=key)
 
 
+def profile_dir_for(browser, value):
+    """'Profile 2', or a profile's shown name like 'Work' -> its folder."""
+    v = (value or "").strip()
+    if not v or "{" in v:
+        return ""
+    try:
+        profs = browser_profiles(browser)
+    except Exception:
+        profs = []
+    for d, nm in profs:
+        if v.lower() == d.lower():
+            return d
+    for d, nm in profs:
+        if v.lower() == (nm or "").lower():
+            return d
+    return v
+
+
 def link_args(url, opts):
     """Command line to open url in the chosen browser profile, or None."""
     name = (opts or {}).get("browser", "")
+    name = next((b for b in BROWSERS if b.lower() == name.strip().lower()),
+                name)
     exe = browser_exe(name)
     if not exe:
         return None
     args = [exe]
-    if opts.get("profile_dir"):
-        args.append(f"--profile-directory={opts['profile_dir']}")
-    if opts.get("private"):
+    pdir = profile_dir_for(name, opts.get("profile_dir"))
+    if pdir:
+        args.append(f"--profile-directory={pdir}")
+    if opts.get("private") and name in BROWSERS:
         args.append(BROWSERS[name]["private"])
     if opts.get("new_window"):
         args.append("--new-window")
@@ -1504,7 +1525,25 @@ def number_from(st, text):
 
 
 ACTIONS = ["Continue", "Go to step", "Next loop", "Stop", "Next sequence",
-           "Go to sequence", "Run sequence & return"]
+           "Go to sequence", "Run sequence & return", "Open project"]
+IF_OPS = ["=", "≠", ">", "<", "≥", "≤", "contains"]
+
+
+def if_check(left, op, right):
+    """Compare a variable with a value (numbers if both are numbers)."""
+    a, b = var_num(left), var_num(right)
+    if isinstance(a, (int, float)) and isinstance(b, (int, float)):
+        pass
+    else:
+        a = str(left).strip().lower()
+        b = str(right).strip().lower()
+    if op == "contains":
+        return str(b) in str(a)
+    try:
+        return {"=": a == b, "≠": a != b, ">": a > b, "<": a < b,
+                "≥": a >= b, "≤": a <= b}[op]
+    except TypeError:
+        return False
 WHEN_DONE = ["Stop", "Next sequence", "Go to sequence", "Open project"]
 
 
@@ -1540,6 +1579,9 @@ def _action_text(st, ok):
     if a == "Run sequence & return":
         return (f"run \u201c{st.get('yes_seq' if ok else 'no_seq', '?')}"
                 f"\u201d & come back")
+    if a == "Open project":
+        return (f"open project \u201c"
+                f"{st.get('yes_project' if ok else 'no_project', '?')}\u201d")
     return a.lower()
 
 
@@ -1890,8 +1932,9 @@ class Dialog(tk.Toplevel):
         self.b_priv = tk.BooleanVar(value=bool(opts.get("private")))
         f = tk.Frame(master, bg=self.BG)
         self.label(f, "Open in:").pack(anchor="w", pady=(8, 0))
-        Choice(f, self.b_browser, ["Default browser", "Chrome", "Edge"],
-               cols=3).pack(fill="x", pady=(2, 4))
+        Choice(f, self.b_browser, ["Default browser", "Chrome", "Edge",
+                                   "{browser}"],
+               cols=4).pack(fill="x", pady=(2, 4))
         self.b_more = tk.Frame(f, bg=self.BG)
         pr = tk.Frame(self.b_more, bg=self.BG)
         pr.pack(fill="x")
@@ -1908,7 +1951,14 @@ class Dialog(tk.Toplevel):
 
         def draw(*a):
             br = self.b_browser.get()
-            if br in BROWSERS:
+            if br == "{browser}":
+                self.b_more.pack(fill="x")
+                self.b_prof_btn.config(
+                    text=f"👤  {self.b_name.get() or 'Last used profile'}  ▾")
+                self.b_info.config(text="Browser comes from your variable "
+                                   "{browser} (Chrome or Edge). Profile: "
+                                   "tap above → From a variable.")
+            elif br in BROWSERS:
                 self.b_more.pack(fill="x")
                 self.b_prof_btn.config(
                     text=f"👤  {self.b_name.get() or 'Last used profile'}  ▾")
@@ -1932,7 +1982,22 @@ class Dialog(tk.Toplevel):
 
     def pick_profile(self):
         br = self.b_browser.get()
-        profs = browser_profiles(br)
+        profs = browser_profiles(br) if br in BROWSERS else []
+        vnames = sorted(APP_VARS, key=str.lower)
+        if br == "{browser}" or (vnames and ChoicePicker(
+                self, "Profile", "Profile from:",
+                ["A profile on this PC", "From a variable"],
+                "A profile on this PC").run() == "From a variable"):
+            if not vnames:
+                messagebox.showinfo("Profile", "Make a variable first (🏷 Vars),"
+                                    " e.g. profile = Profile 2", parent=self)
+                return
+            r_ = ChoicePicker(self, "Profile from variable", "Which variable "
+                              "has the profile name?", vnames).run()
+            if r_:
+                self.b_dir = "{" + r_ + "}"
+                self.b_name.set("{" + r_ + "}")
+            return
         if not profs:
             messagebox.showinfo("Profiles", f"No {br} profiles were found on "
                                 "this PC. It will open in the last used "
@@ -1955,6 +2020,11 @@ class Dialog(tk.Toplevel):
 
     def browser_opts(self):
         br = self.b_browser.get()
+        if br == "{browser}":
+            return {"browser": "{browser}", "profile_dir": self.b_dir,
+                    "profile_name": self.b_name.get(),
+                    "new_window": self.b_new.get(),
+                    "private": self.b_priv.get()}
         if br not in BROWSERS:
             return {"browser": "", "profile_dir": "", "profile_name": "",
                     "new_window": False, "private": False}
@@ -1999,7 +2069,7 @@ class Dialog(tk.Toplevel):
 
 
 STEP_TYPES = ("click", "key", "link", "wait", "read", "paste", "group",
-              "find", "count", "set")
+              "find", "count", "set", "if")
 
 
 def readable_lines(steps, prefix="", indent=""):
@@ -2630,8 +2700,9 @@ class StepDialog(Dialog):
                                         "group": "🗂 Group",
                                         "find": "🎯 Find",
                                         "count": "🔢 Count",
-                                        "set": "🧮 Set var"}[s.get("type",
-                                                                   "click")])
+                                        "set": "🧮 Set var",
+                                        "if": "🔀 If var"}[s.get("type",
+                                                                 "click")])
         self.c_by = tk.StringVar(value="Reading the number" if s.get("by") == "read"
                                  else "Counting a word")
         self.c_name = tk.StringVar(value=s.get("save_as") or "count")
@@ -2714,6 +2785,8 @@ class StepDialog(Dialog):
         first = self.seq_names[0] if self.seq_names else ""
         self.yes_seq = tk.StringVar(value=s.get("yes_seq", first))
         self.no_seq = tk.StringVar(value=s.get("no_seq", first))
+        self.yes_proj = tk.StringVar(value=s.get("yes_project", ""))
+        self.no_proj = tk.StringVar(value=s.get("no_project", ""))
         self.read_result = tk.StringVar(value="")
         self.x = tk.StringVar(value=str(s.get("x", 0)))
         self.y = tk.StringVar(value=str(s.get("y", 0)))
@@ -2749,7 +2822,7 @@ class StepDialog(Dialog):
         self.label(b, "What should this step do?").pack(anchor="w")
         Choice(b, self.type, ["🖱 Click", "⌨ Key", "🔗 Link", "⏱ Wait",
                               "🔍 Read", "📋 Paste", "🗂 Group", "🎯 Find",
-                              "🔢 Count", "🧮 Set var"],
+                              "🔢 Count", "🧮 Set var", "🔀 If var"],
                cols=4, size=11).pack(fill="x", pady=(4, 10))
 
         self.area = tk.Frame(b, bg=self.BG)
@@ -2870,6 +2943,29 @@ class StepDialog(Dialog):
             self.label(qr, "   sequence: ", bold=False).pack(side="left")
             seq_chooser(qr, seqv, self.seq_names, self).pack(
                 side="left", fill="x", expand=True)
+            pvar = self.yes_proj if var is self.on_yes else self.no_proj
+            prr = tk.Frame(self.after_match, bg=self.BG)
+            self.label(prr, "   project: ", bold=False).pack(side="left")
+            pbt = soft_button(prr, "", None, size=11)
+
+            def _pd(*a, b_=pbt, v_=pvar):
+                b_.config(text=f"📁  {v_.get() or '(choose)'}   ▾")
+
+            def _pp(v_=pvar):
+                names = list_projects()
+                if not names:
+                    messagebox.showinfo("Project", "No projects yet.",
+                                        parent=self)
+                    return
+                r_ = ChoicePicker(self, "Open project", "Open which project "
+                                  "(and START it)?", names, v_.get()).run()
+                if r_:
+                    v_.set(r_)
+            pbt.config(command=_pp)
+            pvar.trace_add("write", _pd)
+            _pd()
+            pbt.pack(side="left", fill="x", expand=True)
+            qr._proj_row = prr
             var.trace_add("write", lambda *a, v=var, f=sr, q=qr, r=row:
                           self._show_goto(v, f, q, r))
             self._show_goto(var, sr, qr, row)
@@ -3232,6 +3328,55 @@ class StepDialog(Dialog):
                    size=10, bold=False, fg="#666").pack(anchor="w")
         self.a_refresh()
 
+        # --- if variable panel
+        ip = self.if_panel = tk.Frame(self.area, bg=self.BG)
+        self.i_var = tk.StringVar(value=s.get("var", "") if
+                                  s.get("type") == "if" else "")
+        self.i_op = tk.StringVar(value=s.get("op", "=") if
+                                 s.get("type") == "if" else "=")
+        self.i_val = tk.StringVar(value=str(s.get("value", "")) if
+                                  s.get("type") == "if" else "")
+        self.label(ip, "Check a variable, then choose what happens.",
+                   size=11, bold=False, fg="#555").pack(anchor="w")
+        ir = tk.Frame(ip, bg=self.BG)
+        ir.pack(fill="x", pady=(6, 2))
+        self.label(ir, "If  ").pack(side="left")
+        tk.Entry(ir, textvariable=self.i_var, width=10, font=(FONT, sz(14)),
+                 **FIELD).pack(side="left", ipady=sz(5))
+
+        def _ipick():
+            names = sorted(set(APP_VARS) | {"loop", "rep", "index", "count"},
+                           key=str.lower)
+            r_ = ChoicePicker(self, "Variable", "Which variable?", names,
+                              self.i_var.get()).run()
+            if r_:
+                self.i_var.set(r_)
+        soft_button(ir, "🏷▾", _ipick, size=11, padx=6, pady=3
+                    ).pack(side="left", padx=(4, 8))
+        Choice(ip, self.i_op, IF_OPS, cols=7, size=11).pack(fill="x",
+                                                            pady=(2, 2))
+        vr2 = tk.Frame(ip, bg=self.BG)
+        vr2.pack(fill="x", pady=(2, 2))
+        self.label(vr2, "value  ").pack(side="left")
+        ie = tk.Entry(vr2, textvariable=self.i_val, font=(FONT, sz(14)),
+                      **FIELD)
+        ie.pack(side="left", fill="x", expand=True, ipady=sz(5))
+        soft_button(vr2, "⌨", lambda: (ie.focus_set(), open_touch_keyboard()),
+                    size=12, padx=10, pady=3).pack(side="left", padx=(6, 0))
+        self.i_hint = self.label(ip, "", size=11, bold=False, fg="#4338ca")
+        self.i_hint.pack(anchor="w", pady=(4, 0))
+        self.label(ip, "Value can be a number, text, or another variable "
+                       "like {last}.", size=10, bold=False, fg="#666"
+                   ).pack(anchor="w")
+
+        def _ih(*a):
+            self.i_hint.config(text=f"If  {self.i_var.get() or '?'}  "
+                                    f"{self.i_op.get()}  "
+                                    f"{self.i_val.get() or '?'}")
+        for v_ in (self.i_var, self.i_op, self.i_val):
+            v_.trace_add("write", _ih)
+        _ih()
+
         # --- set variable panel
         vp = self.set_panel = tk.Frame(self.area, bg=self.BG)
         self.v_name = tk.StringVar(value=s.get("var", ""))
@@ -3421,7 +3566,7 @@ class StepDialog(Dialog):
                 "⏱ Wait": "wait", "🔍 Read": "read",
                 "📋 Paste": "paste", "🗂 Group": "group",
                 "🎯 Find": "find", "🔢 Count": "count",
-                "🧮 Set var": "set"}[self.type.get()]
+                "🧮 Set var": "set", "🔀 If var": "if"}[self.type.get()]
 
     def _show_count(self):
         if not hasattr(self, "c_n_hint"):
@@ -3494,10 +3639,15 @@ class StepDialog(Dialog):
     def _show_goto(self, var, frame, qframe, after):
         frame.pack_forget()
         qframe.pack_forget()
+        pr = getattr(qframe, "_proj_row", None)
+        if pr is not None:
+            pr.pack_forget()
         if var.get() == "Go to step":
             frame.pack(after=after, anchor="w", pady=(4, 0))
         elif var.get() in ("Go to sequence", "Run sequence & return"):
             qframe.pack(after=after, fill="x", pady=(4, 0))
+        elif var.get() == "Open project" and pr is not None:
+            pr.pack(after=after, fill="x", pady=(4, 0))
 
     def _show_find(self):
         if not hasattr(self, "f_after_area"):
@@ -3818,7 +3968,7 @@ class StepDialog(Dialog):
         for p in (self.click_panel, self.key_panel, self.repeat_panel,
                   self.link_panel, self.read_panel, self.paste_panel,
                   self.group_panel, self.find_panel, self.count_panel,
-                  self.set_panel, self.after_match):
+                  self.set_panel, self.if_panel, self.after_match):
             p.pack_forget()
         k = self.kind()
         if k == "click":
@@ -3848,6 +3998,11 @@ class StepDialog(Dialog):
             self.paste_panel.pack(fill="x")
         elif k == "set":
             self.set_panel.pack(fill="x")
+        elif k == "if":
+            self.if_panel.pack(fill="x")
+            self.yes_title.set("✔ If true:")
+            self.no_title.set("✖ If not:")
+            self.after_match.pack(fill="x")
         elif k == "group":
             self.group_panel.pack(fill="x")
             self.repeat_panel.pack(fill="x")
@@ -4035,7 +4190,27 @@ class StepDialog(Dialog):
                 return
             st["url"] = url
             st.update(self.browser_opts())
-        if k in ("read", "find", "count"):
+        if k == "if":
+            nm_ = self.i_var.get().strip()
+            if not VAR_RE.match(nm_):
+                messagebox.showerror("Step", "Write the variable name to "
+                                     "check (like user)", parent=self)
+                return
+            st.update(var=nm_, op=self.i_op.get(), value=self.i_val.get(),
+                      on_yes=self.on_yes.get(),
+                      yes_step=max(1, int(fnum(self.yes_step.get(), 1))),
+                      on_no=self.on_no.get(),
+                      no_step=max(1, int(fnum(self.no_step.get(), 1))),
+                      yes_seq=self.yes_seq.get(), no_seq=self.no_seq.get())
+        if k in ("read", "find", "count", "if"):
+            for side, v_ in (("yes", self.yes_proj), ("no", self.no_proj)):
+                if st.get(f"on_{side}") == "Open project":
+                    if not v_.get():
+                        messagebox.showerror("Step", "Choose the project to "
+                                             "open", parent=self)
+                        return
+                    st[f"{side}_project"] = v_.get()
+        if k in ("read", "find", "count", "if"):
             _ops = {"➕ Add": "+", "➖ Subtract": "-", "= Set to": "=",
                     "🧮 Formula": "formula"}
             for side, (vop, vnm, vval) in self.br_set.items():
@@ -4746,6 +4921,10 @@ def describe(st):
         d = f"🔗 {st.get('url')}"
         if st.get("browser"):
             d += f"  ({link_where(st)})"
+    elif t == "if":
+        return (f"🔀 If {st.get('var', '?')} {st.get('op', '=')} "
+                f"{st.get('value', '')}  → ✔ {action_text(st, True)} / "
+                f"✖ {action_text(st, False)}")
     elif t == "set":
         o, v, nm_ = st.get("op_set", "="), st.get("value", ""), st.get("var")
         d = {"+": f"🧮 {nm_} = {nm_} + {v}" if str(v) != "1"
@@ -6648,9 +6827,13 @@ class App:
                 PICKED.clear()
                 ctx["total"] = "∞" if loops == 0 else loops
                 sig = self.exec_steps(steps, ctx, "")
-                if isinstance(sig, tuple):           # ("seq", index)
+                if isinstance(sig, tuple) and sig[0] == "project":
+                    ctx["next_project"] = sig[1]
+                    ctx["stop_reason"] = f"opening project \u201c{sig[1]}\u201d"
+                    jump = "PROJECT"
+                elif isinstance(sig, tuple):           # ("seq", index)
                     jump = sig[1]
-            if self.stop.is_set():
+            if self.stop.is_set() or jump == "PROJECT":
                 break
             if jump is None:
                 then = sq.get("then", "stop")
@@ -6970,9 +7153,12 @@ class App:
                                     profile_name=acc.get("profile_name", ""))
                 open_link(url, opts)
                 n["link"] += 1
+                _pd = profile_dir_for(opts.get("browser", ""),
+                                      opts.get("profile_dir"))
                 self.log(f"seq {loop} {sid} link {url}"
-                         + (f" profile {opts.get('profile_dir')}"
-                            if opts.get("profile_dir") else ""))
+                         + (f" profile {_pd}" if _pd else "")
+                         + (f" browser {opts.get('browser')}"
+                            if opts.get("browser") else ""))
                 self.q.put(("count", n))
             elif t == "paste":
                 out, why, rtext = None, "", ""
@@ -7045,6 +7231,20 @@ class App:
                                       f"{'✔' if ok else '✖'} "
                                       f"{action_text(st, ok)}"))
                 ret, sig, nxt = self._branch(st, ok, ctx, steps, nxt, "Read")
+                if ret:
+                    return ret
+            elif t == "if":
+                nm_ = st.get("var", "")
+                cur_v = ctx["vars"].get(nm_, "")
+                ok = if_check(cur_v, st.get("op", "="), st.get("value", ""))
+                self.log(f"seq {loop} {sid} if {nm_}={fmt(cur_v) if cur_v != '' else ''} "
+                         f"{st.get('op')} {st.get('value')} "
+                         f"{'yes' if ok else 'no'}")
+                self.q.put(("status", f"{label} · 🔀 {nm_} = "
+                                      f"{fmt(cur_v) if cur_v != '' else '(empty)'}"
+                                      f" → {'✔' if ok else '✖'} "
+                                      f"{action_text(st, ok)}"))
+                ret, sig, nxt = self._branch(st, ok, ctx, steps, nxt, "If")
                 if ret:
                     return ret
             elif t == "set":
@@ -7153,6 +7353,11 @@ class App:
                                   if act == "Next sequence"
                                   else "sequence not found"), None, nxt
             return None, ("seq", j), nxt
+        if act == "Open project":
+            pj = st.get("yes_project" if ok else "no_project")
+            if not pj or ctx["test"]:
+                return self._halt(ctx, "no project chosen"), None, nxt
+            return ("project", pj), None, nxt
         if act == "Run sequence & return":
             j = self._target_seq(ctx["seqs"], "goto", sel_seq, ctx["cur"])
             if j is None:
