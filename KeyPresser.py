@@ -280,6 +280,8 @@ def gmail_url(query, account="0"):
     from urllib.parse import quote_plus
     account = (account or "0").strip()
     q = "#search/" + quote_plus(query, safe="") if query else "#inbox"
+    if re.fullmatch(r"\{[A-Za-z_]\w*\}", account):      # a variable
+        return f"https://mail.google.com/mail/u/{account}/{q}"
     if "@" in account:
         return ("https://mail.google.com/mail/u/?authuser="
                 + quote_plus(account, safe="@") + q)
@@ -319,7 +321,7 @@ def parse_gmail_url(url):
          "sender": False, "days": 0, "cat": "Any tab", "flags": []}
     if "mail.google.com" not in (url or ""):
         return None
-    m = re.search(r"/mail/u/(\d+)", url)
+    m = re.search(r"/mail/u/(\d+|\{[A-Za-z_]\w*\})", url)
     if m:
         r["account"] = m.group(1)
     m = re.search(r"authuser=([^&#]+)", url)
@@ -2408,8 +2410,10 @@ class GmailDialog(Dialog):
                       for f in GMAIL_FLAGS}
         acc = str(old["account"])
         self.acc = tk.StringVar(value=f"u/{acc}" if acc.isdigit()
-                                and int(acc) <= 4 else "Email")
-        self.email = tk.StringVar(value=acc if "@" in acc else "")
+                                and int(acc) <= 4 else "Email / {var}")
+        self.email = tk.StringVar(value=acc if ("@" in acc or "{" in acc
+                                                or (acc.isdigit() and
+                                                    int(acc) > 4)) else "")
         self.folder = tk.StringVar(value=old["folder"])
         self.match = tk.StringVar(value="Any of them (OR)" if old["any"]
                                   else "All of them (AND)")
@@ -2418,10 +2422,11 @@ class GmailDialog(Dialog):
         self.days = tk.StringVar(value=str(old["days"]))
         b = self.body
         self.label(b, "Gmail account:").pack(anchor="w")
-        Choice(b, self.acc, ["u/0", "u/1", "u/2", "u/3", "u/4", "Email"],
+        Choice(b, self.acc, ["u/0", "u/1", "u/2", "u/3", "u/4",
+                             "Email / {var}"],
                cols=6, size=11).pack(fill="x", pady=(2, 2))
         self.erow = tk.Frame(b, bg=self.BG)
-        self.label(self.erow, "Email:  ").pack(side="left")
+        self.label(self.erow, "Email, number or {user}:  ").pack(side="left")
         ee = tk.Entry(self.erow, textvariable=self.email,
                       font=(FONT, sz(13)), **FIELD)
         ee.pack(side="left", fill="x", expand=True, ipady=sz(5))
@@ -2429,7 +2434,8 @@ class GmailDialog(Dialog):
                                              open_touch_keyboard()),
                     size=12, padx=10, pady=3).pack(side="left", padx=(6, 0))
         self.ehint = tk.Label(b, text="u/0 = first account signed in, u/1 = "
-                              "second …   Email = always the same account.",
+                              "second …   Email = always the same account.  "
+                              "{user} = from your variable.",
                               bg=self.BG, fg="#666", font=(FONT, sz(10)))
         self.ehint.pack(anchor="w", pady=(0, 8))
         self.label(b, "Look in folder:").pack(anchor="w")
@@ -2536,12 +2542,12 @@ class GmailDialog(Dialog):
                         self.where.get().startswith("Sender"), days,
                         self.cat.get(),
                         [f for f in GMAIL_FLAGS if self.flags[f].get()])
-        acc = (self.email.get().strip() if self.acc.get() == "Email"
+        acc = (self.email.get().strip() if self.acc.get().startswith("Email")
                else self.acc.get()[2:])
         return q, gmail_url(q, acc or "0")
 
     def update_preview(self):
-        if self.acc.get() == "Email":
+        if self.acc.get().startswith("Email"):
             self.erow.pack(fill="x", pady=(2, 2), before=self.ehint)
         else:
             self.erow.pack_forget()
