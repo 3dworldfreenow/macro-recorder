@@ -7526,6 +7526,7 @@ class App:
         n, loop = ctx["n"], ctx["loop"]
         i = 0
         while i < len(steps) and not self.stop.is_set():
+            spent = 0.0          # time a step already used of its wait
             st = resolve_vars(steps[i], ctx["vars"])
             nxt = i + 1
             sid = f"{prefix}{i + 1}"
@@ -7659,9 +7660,11 @@ class App:
                         opts = dict(st, browser=acc["browser"],
                                     profile_dir=acc.get("profile_dir", ""),
                                     profile_name=acc.get("profile_name", ""))
+                t_open = time.time()
                 ev = open_link(url, opts)
                 if ev is not None:
-                    ev.wait(6)
+                    ev.wait(max(0.5, min(6.0, fnum(st.get("amax", 2), 2))))
+                spent = time.time() - t_open
                 n["link"] += 1
                 _pd = profile_dir_for(opts.get("browser", ""),
                                       opts.get("profile_dir"))
@@ -7871,6 +7874,7 @@ class App:
             if self.stop.is_set():
                 return "stop"
             gap = random.uniform(st.get("amin", 0), st.get("amax", 0))
+            gap = max(0.0, gap - spent)
             if gap > 0:
                 self.q.put(("status", f"{label} · waiting {gap:.1f}s"))
                 self.wait(gap, "wait before next step")
