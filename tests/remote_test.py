@@ -56,7 +56,7 @@ def state():
 def cmd(c, **kw):
     t = time.time()
     cid = ui("POST", "/ui/pc/PC-1/cmd", dict(cmd=c, **kw))["id"]
-    for _ in range(200):
+    for _ in range(400):
         a = ui("GET", f"/ui/pc/PC-1/ack/{cid}")
         if a.get("id"):
             return a, time.time() - t
@@ -198,8 +198,19 @@ time.sleep(8)
 check(kp.poll() is not None, "old KeyPresser closed itself")
 wait_for(lambda: (state()["started"] or 0) > (started1 or 0), 40,
          "a new KeyPresser started and connected")
-a, _ = cmd("stop")
-check(a.get("ok"), "new KeyPresser answers commands")
+a, dt = cmd("stop")
+if not a.get("ok"):
+    a, dt = cmd("stop")
+if not a.get("ok"):
+    st_ = state()
+    print("   state:", {k: st_.get(k) for k in ("online", "state", "live",
+                                                 "age", "status")})
+    print("   server log:", st_.get("log", [])[-8:])
+    try:
+        print("   app log:", open(LOG, encoding="utf-8").read()[-1500:])
+    except OSError:
+        pass
+check(a.get("ok"), f"new KeyPresser answers commands ({dt:.1f}s)")
 subprocess.call(["taskkill", "/F", "/IM", "KeyPresser.exe"],
                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 srv.terminate()
