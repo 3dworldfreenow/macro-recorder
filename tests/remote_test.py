@@ -170,7 +170,7 @@ while time.time() - t0 < 5:
 strm.close()
 st_ = state()
 print(f"     🎬 stream mode: {n_ / 5:.1f} pictures/s in the dashboard stream "
-      f"(server got {st_.get('fps')}/s)")
+      f"(server got {st_.get('fps')}/s) - times: {st_.get('stream')}")
 tick.kill()
 check(n_ / 5 >= 8, "🎬 stream mode: at least 8 pictures per second")
 cmd("shot", every=1)

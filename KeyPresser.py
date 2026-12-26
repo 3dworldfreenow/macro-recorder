@@ -668,16 +668,35 @@ def _rhttp(method, path, body=None, raw=None, timeout=20, ctype=None):
         raise RuntimeError(f"cannot reach server ({e.reason})")
 
 
+STREAM_STATS = {"cap": 0.0, "enc": 0.0, "up": 0.0, "n": 0}
+
+
 def screen_jpeg(maxw=960, quality=45, fast=False):
     """Whole screen as a small JPEG (bytes, 'WxH')."""
     from PIL import Image
     vx, vy, vw, vh = virtual_screen()
     scale = min(1.0, maxw / float(vw))
-    raw, W, H = _grab_bgra(vx, vy, vw, vh, scale, fast)
-    img = Image.frombuffer("RGB", (W, H), raw, "raw", "BGRX", 0, 1)
+    t0 = time.perf_counter()
+    if fast:
+        # copy 1:1 (fastest on most PCs), shrink in memory
+        raw, W, H = _grab_bgra(vx, vy, vw, vh, 1, True)
+        t1 = time.perf_counter()
+        img = Image.frombuffer("RGB", (W, H), raw, "raw", "BGRX", 0, 1)
+        if scale < 1:
+            img = img.resize((max(1, int(W * scale)), max(1, int(H * scale))),
+                             Image.BILINEAR, reducing_gap=2.0)
+    else:
+        raw, W, H = _grab_bgra(vx, vy, vw, vh, scale, fast)
+        t1 = time.perf_counter()
+        img = Image.frombuffer("RGB", (W, H), raw, "raw", "BGRX", 0, 1)
     import io
     out = io.BytesIO()
     img.save(out, "JPEG", quality=quality, optimize=False)
+    if fast:
+        a = 0.2
+        STREAM_STATS["cap"] += a * ((t1 - t0) * 1000 - STREAM_STATS["cap"])
+        STREAM_STATS["enc"] += a * ((time.perf_counter() - t1) * 1000 -
+                                    STREAM_STATS["enc"])
     return out.getvalue(), f"{vw}x{vh}"
 
 
@@ -802,6 +821,7 @@ class RemoteClient:
                     C = http.client.HTTPSConnection if u.scheme == "https" \
                         else http.client.HTTPConnection
                     conn = C(u.netloc, timeout=15)
+                t_up = time.time()
                 conn.request("POST", (u.path.rstrip("/") or "") + "/api/shot",
                              body=img, headers={
                                  "Authorization": "Bearer " + REMOTE["token"],
@@ -809,6 +829,9 @@ class RemoteClient:
                                  "X-Screen": size,
                                  "X-Captured": f"{t_cap:.4f}"})
                 conn.getresponse().read()
+                STREAM_STATS["up"] += 0.2 * ((time.time() - t_up) * 1000 -
+                                             STREAM_STATS["up"])
+                STREAM_STATS["n"] += 1
             except Exception as e:
                 self.err = f"screen stream: {e}"
                 try:
@@ -7182,7 +7205,8 @@ class App:
                 "counts": dict(lv.get("counts") or {}),
                 "projects": self._plist, "keys_allowed": REMOTE["keys"],
                 "started": self.t_started,
-                "live": bool(self.remote and self.remote.live)}
+                "live": bool(self.remote and self.remote.live),
+                "stream": {k: round(v, 1) for k, v in STREAM_STATS.items()}}
 
     def _remote_tick(self):
         try:

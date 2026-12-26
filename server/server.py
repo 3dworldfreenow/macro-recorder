@@ -214,6 +214,7 @@ def summary(name):
             "version": s.get("version", ""), "pc": s.get("pc", ""),
             "shot_time": st["shot_time"], "log": st["log"][-60:],
             "started": s.get("started", 0),
+            "stream": s.get("stream", {}),
             "fps": round(len([t for t in st.get("frames", [])
                               if t > time.time() - 2]) / 2.0, 1),
             "ip": st["ip"]}
