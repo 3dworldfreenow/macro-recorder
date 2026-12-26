@@ -743,7 +743,7 @@ def _rhttp(method, path, body=None, raw=None, timeout=20, ctype=None):
         raise RuntimeError(f"cannot reach server ({e.reason})")
 
 
-STREAM_STATS = {"cap": 0.0, "enc": 0.0, "up": 0.0, "n": 0}
+STREAM_STATS = {"cap": 0.0, "enc": 0.0, "up": 0.0, "n": 0, "grabs": 0}
 
 
 _FAST_T = {}
@@ -948,6 +948,7 @@ class RemoteClient:
             try:
                 img, size = screen_jpeg(640, 35, fast=True)
                 import hashlib
+                STREAM_STATS["grabs"] += 1
                 h = hashlib.md5(img).digest()
                 if h != last_h or t0 - self.frame_sent_t > 1.0:
                     last_h = h
