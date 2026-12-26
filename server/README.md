@@ -1,0 +1,64 @@
+# KeyPresser server - setup
+
+One small Flask app. It shows all your PCs, lets you control KeyPresser on them,
+and gives a ⚡ Live view (screen + remote keyboard).
+
+## 1. Install (on your server)
+```bash
+pip install flask waitress
+mkdir kp-server && cd kp-server        # put server.py here
+export KP_ADMIN_PASSWORD='choose-a-strong-password'   # Windows: set KP_ADMIN_PASSWORD=...
+python server.py --port 5055
+```
+Data (PCs, tokens, login key) is saved in `data/` next to `server.py`.
+
+## 2. Put it behind https (important)
+Use nginx (or Caddy) in front, so the address is `https://kp.yourdomain.com`.
+nginx example:
+```nginx
+server {
+    server_name kp.yourdomain.com;
+    client_max_body_size 5m;
+    location / {
+        proxy_pass http://127.0.0.1:5055;
+        proxy_set_header Host $host;
+        proxy_read_timeout 60s;      # live mode keeps requests open ~10-25 s
+        proxy_buffering off;
+    }
+}
+```
+Then get a free certificate: `sudo certbot --nginx -d kp.yourdomain.com`.
+Run `server.py` as a service (systemd) so it starts after reboot.
+
+## 3. Add a PC
+Open `https://kp.yourdomain.com`, log in, type a name (e.g. `PC-1`) → **➕ Add PC**.
+Copy the token it shows. (Or on the server: `python server.py --add-pc PC-1`.)
+
+## 4. Connect KeyPresser on that PC
+KeyPresser → **☁** button (top) →
+- Server address: `https://kp.yourdomain.com`
+- Token: paste
+- ✔ **Connected**
+- (optional) ✔ **Allow remote keyboard & click** - only if you want to type/click from ⚡ Live
+- **✔ Test connection** → OK
+
+The ☁ button turns green **☁ ✔** when connected, red **⚡ LIVE** when someone watches live.
+
+## 5. Use it
+- **Home page:** every PC with 🟢 running / 🟡 paused / ⚪ stopped / 🔴 offline.
+- **Click a PC:** status, step, variables, last read, log, and buttons:
+  Start · Stop · Pause · Resume · Restart project · Skip step · Next loop · Go to step ·
+  Restart app · Open project & start · Set variable.
+- **⚡ Live:** commands arrive in under a second, screen picture every 1-2 s
+  (or only when it changes), remote keyboard (key bar, any combo, type text),
+  tap the picture to click (if allowed on that PC). Live turns off by itself
+  5 minutes after you close the page.
+
+Without Live, each PC checks in every 15 seconds (tiny messages), so commands
+arrive within ~15 s.
+
+## Safety
+- Keep `KP_ADMIN_PASSWORD` strong, use https.
+- Each PC has its own token. Delete a PC on the server = that token stops working.
+- Remote keyboard/click is **off** unless allowed on the PC itself.
+- The server can only send the fixed list of commands above - nothing else runs.
