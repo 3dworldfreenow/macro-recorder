@@ -1,0 +1,201 @@
+"""End-to-end test: Flask server <-> KeyPresser (run on the Windows test PC)."""
+import http.cookiejar
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import time
+import urllib.request
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+ROOT = os.path.dirname(HERE)
+EXE = os.path.join(ROOT, "dist", "KeyPresser", "KeyPresser.exe")
+PORT = 5055
+B = f"http://127.0.0.1:{PORT}"
+LOG = os.path.join(ROOT, "remote_log.txt")
+ok_count = 0
+
+
+def check(cond, what):
+    global ok_count
+    if not cond:
+        print("FAIL:", what)
+        sys.exit(1)
+    ok_count += 1
+    print("  ✔", what)
+
+
+data = tempfile.mkdtemp()
+env = dict(os.environ, KP_DATA=data, KP_ADMIN_PASSWORD="pw123")
+tok = subprocess.check_output([sys.executable, os.path.join(ROOT, "server",
+                                                             "server.py"),
+                               "--add-pc", "PC-1"], env=env, text=True).strip()
+srv = subprocess.Popen([sys.executable, os.path.join(ROOT, "server",
+                                                     "server.py"),
+                        "--port", str(PORT)], env=env)
+time.sleep(3)
+
+cj = http.cookiejar.CookieJar()
+op = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(cj))
+op.open(B + "/login", data=b"password=pw123")
+
+
+def ui(method, path, body=None):
+    r = urllib.request.Request(B + path, method=method,
+                               data=json.dumps(body).encode()
+                               if body is not None else None,
+                               headers={"Content-Type": "application/json"})
+    return json.loads(op.open(r, timeout=30).read())
+
+
+def state():
+    return ui("GET", "/ui/pc/PC-1/state?live=1")
+
+
+def cmd(c, **kw):
+    t = time.time()
+    cid = ui("POST", "/ui/pc/PC-1/cmd", dict(cmd=c, **kw))["id"]
+    for _ in range(200):
+        a = ui("GET", f"/ui/pc/PC-1/ack/{cid}")
+        if a.get("id"):
+            return a, time.time() - t
+        time.sleep(0.05)
+    return {}, time.time() - t
+
+
+def wait_for(fn, secs, what):
+    end = time.time() + secs
+    while time.time() < end:
+        v = fn()
+        if v:
+            return v
+        time.sleep(0.25)
+    check(False, what)
+
+
+def log_lines(pattern):
+    try:
+        with open(LOG, encoding="utf-8") as f:
+            return [ln for ln in f if pattern in ln]
+    except OSError:
+        return []
+
+
+# a sequence: set n++, then a long wait (to test skip / set var)
+seq = {"loops": 0, "steps": [
+    {"type": "set", "var": "n", "op_set": "+", "value": "1",
+     "amin": 0, "amax": 0},
+    {"type": "wait", "name": "long wait", "amin": 30, "amax": 30}]}
+seqf = os.path.join(ROOT, "seq_remote.json")
+with open(seqf, "w") as f:
+    json.dump(seq, f)
+if os.path.exists(LOG):
+    os.remove(LOG)
+args = ["--mode", "sequence", "--seq-file", seqf, "--no-settings",
+        "--log", LOG, "--remote-url", B, "--remote-token", tok,
+        "--remote-allow-keys"]
+kp = subprocess.Popen([EXE] + args)
+
+print("1) PC connects")
+s = wait_for(lambda: (lambda x: x if x["online"] else None)(state()), 30,
+             "PC-1 comes online")
+check(s["state"] == "stopped", "status: stopped")
+check(s["version"] == "2.0", "version sent")
+started1 = None
+
+print("2) live mode + start")
+ui("POST", "/ui/pc/PC-1/live", {"on": True})
+time.sleep(3)
+check(state()["live"], "live is on")
+a, dt = cmd("start")
+print(f"     start ack in {dt:.2f}s: {a}")
+check(a.get("ok") and dt < 3, "start command arrives fast in live")
+wait_for(lambda: state()["state"] == "running", 10, "state running")
+wait_for(lambda: log_lines("set n=1"), 10, "step 1 ran (n=1)")
+
+print("3) skip step / set var")
+time.sleep(1.5)
+a, dt = cmd("set_var", name="n", value="100")
+check(a.get("ok"), f"set var ack ({a.get('msg')})")
+a, dt = cmd("skip_step")
+check(a.get("ok"), "skip ack")
+wait_for(lambda: log_lines("set n=101"), 6,
+         "long wait skipped, next loop used n=100 -> 101")
+a, dt = cmd("goto_step", n=1)
+check(a.get("ok"), "goto ack")
+wait_for(lambda: log_lines("set n=102"), 6, "go to step 1 -> n=102")
+
+print("4) pause / resume")
+a, _ = cmd("pause")
+wait_for(lambda: state()["state"] == "paused", 6, "state paused")
+a, _ = cmd("resume")
+wait_for(lambda: state()["state"] == "running", 6, "state running again")
+a, _ = cmd("stop")
+wait_for(lambda: state()["state"] == "stopped", 10, "stopped")
+
+print("5) live screen")
+cmd("shot", every=1)
+wait_for(lambda: state()["shot_time"] > 0, 15, "a screenshot arrived")
+img = op.open(B + "/ui/pc/PC-1/shot.jpg").read()
+check(img[:2] == b"\xff\xd8" and len(img) > 2000,
+      f"it is a JPEG ({len(img) // 1024} KB)")
+t1 = state()["shot_time"]
+time.sleep(3.5)
+check(state()["shot_time"] > t1, "screen keeps refreshing in live")
+
+print("6) remote keyboard + click into the test window")
+subprocess.call(["powershell", "-NoProfile", "-Command",
+                 "(New-Object -ComObject WScript.Shell).AppActivate('TextTest')"])
+time.sleep(1)
+pos = open(os.path.join(ROOT, "texttest_pos.txt")).read().split()
+bx, by = int(pos[4]), int(pos[5])
+vw, vh = 1024, 768
+a, dt = cmd("click", fx=bx / vw, fy=by / vh)
+check(a.get("ok"), f"remote click ({a.get('msg')})")
+time.sleep(0.5)
+a, dt = cmd("type", text="hello remote")
+check(a.get("ok"), "remote type")
+a, dt = cmd("key", key="shift+1")
+check(a.get("ok"), f"remote key shift+1 in {dt:.2f}s")
+time.sleep(1)
+box = open(os.path.join(ROOT, "texttest_box.txt"), encoding="utf-8-sig").read()
+print("     text box:", repr(box))
+check(box == "hello remote!", "text box shows: hello remote!")
+
+print("7) dashboard page in Chrome")
+try:
+    from selenium import webdriver
+    from selenium.webdriver.common.by import By
+    o = webdriver.ChromeOptions()
+    o.add_argument("--window-size=1280,900")
+    o.add_argument("--headless=new")
+    d = webdriver.Chrome(options=o)
+    d.get(B + "/login")
+    d.find_element(By.NAME, "password").send_keys("pw123\n")
+    time.sleep(2)
+    d.get(B + "/")
+    time.sleep(3)
+    d.save_screenshot(os.path.join(ROOT, "kp_server_home.png"))
+    d.get(B + "/pc/PC-1")
+    time.sleep(5)
+    d.save_screenshot(os.path.join(ROOT, "kp_server_pc.png"))
+    d.quit()
+    check(True, "dashboard screenshots saved")
+except Exception as e:
+    print("  (dashboard screenshot skipped:", e, ")")
+
+print("8) restart app from the server")
+started1 = state()["started"]
+a, _ = cmd("restart_app")
+check(a.get("ok"), "restart ack")
+time.sleep(8)
+check(kp.poll() is not None, "old KeyPresser closed itself")
+wait_for(lambda: (state()["started"] or 0) > (started1 or 0), 40,
+         "a new KeyPresser started and connected")
+a, _ = cmd("stop")
+check(a.get("ok"), "new KeyPresser answers commands")
+subprocess.call(["taskkill", "/F", "/IM", "KeyPresser.exe"],
+                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+srv.terminate()
+print(f"REMOTE TEST PASSED ({ok_count} checks)")

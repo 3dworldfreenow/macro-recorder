@@ -1,0 +1,545 @@
+"""KeyPresser server - see and control KeyPresser on your PCs.
+
+Run:   pip install flask waitress
+       set KP_ADMIN_PASSWORD=your-password      (Linux: export ...)
+       python server.py --port 5055
+
+Add a PC (prints its token, paste it in KeyPresser -> ☁ Connect):
+       python server.py --add-pc "PC-1"
+
+Data is kept in the folder  data/  next to this file (JSON files).
+"""
+import argparse
+import hmac
+import json
+import os
+import secrets
+import threading
+import time
+from functools import wraps
+
+from flask import (Flask, Response, abort, jsonify, redirect, render_template_string,
+                   request, session, url_for)
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+DATA = os.environ.get("KP_DATA", os.path.join(HERE, "data"))
+os.makedirs(DATA, exist_ok=True)
+PCS_FILE = os.path.join(DATA, "pcs.json")
+SECRET_FILE = os.path.join(DATA, "secret.key")
+
+HB_SLOW = 15          # seconds between heartbeats normally
+LIVE_SECS = 300       # live mode switches off after 5 min without the page
+ONLINE_SECS = 45      # no heartbeat for this long = offline
+APP_CMDS = {"start", "stop", "pause", "resume", "restart_project",
+            "open_project", "restart_app", "skip_step", "goto_step",
+            "next_loop", "set_var", "shot", "get_terms"}
+KEY_CMDS = {"key", "type", "click"}          # need "allow remote keyboard"
+
+app = Flask(__name__)
+if not os.path.exists(SECRET_FILE):
+    with open(SECRET_FILE, "w") as f:
+        f.write(secrets.token_hex(32))
+app.secret_key = open(SECRET_FILE).read().strip()
+
+LOCK = threading.Lock()
+PCS = {}          # token -> {"name": ...}
+STATE = {}        # name -> live info (memory)
+
+
+def load_pcs():
+    global PCS
+    try:
+        with open(PCS_FILE, encoding="utf-8") as f:
+            PCS = json.load(f)
+    except (OSError, ValueError):
+        PCS = {}
+
+
+def save_pcs():
+    tmp = PCS_FILE + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(PCS, f, indent=2)
+    os.replace(tmp, PCS_FILE)
+
+
+def pc_state(name):
+    st = STATE.get(name)
+    if st is None:
+        st = STATE[name] = {"status": {}, "last_seen": 0, "queue": [],
+                            "cond": threading.Condition(LOCK), "log": [],
+                            "live_until": 0, "shot": None, "shot_time": 0,
+                            "next_id": 1, "acks": {}, "ip": ""}
+    return st
+
+
+def add_log(st, text):
+    st["log"].append(f"{time.strftime('%H:%M:%S')}  {text}")
+    del st["log"][:-200]
+
+
+load_pcs()
+
+
+# ------------------------------------------------------------ PC side API
+def pc_auth(fn):
+    @wraps(fn)
+    def inner(*a, **kw):
+        tok = request.headers.get("Authorization", "")
+        tok = tok[7:] if tok.startswith("Bearer ") else ""
+        name = None
+        for t, info in PCS.items():
+            if tok and hmac.compare_digest(t, tok):
+                name = info["name"]
+        if not name:
+            return jsonify(error="bad token"), 401
+        return fn(name, *a, **kw)
+    return inner
+
+
+def _take_cmds(st):
+    cmds, st["queue"] = st["queue"], []
+    return cmds
+
+
+def _reply(st):
+    live = st["live_until"] > time.time()
+    return {"cmds": _take_cmds(st), "live": live,
+            "every": 1.5 if live else HB_SLOW,
+            "shot_every": st["status"].get("_shot_every", 2) if live else 0}
+
+
+@app.post("/api/hb")
+@pc_auth
+def api_hb(name):
+    data = request.get_json(silent=True) or {}
+    with LOCK:
+        st = pc_state(name)
+        was = st["last_seen"]
+        st["status"] = data
+        st["last_seen"] = time.time()
+        st["ip"] = request.remote_addr or ""
+        if time.time() - was > ONLINE_SECS:
+            add_log(st, f"🟢 online (KeyPresser {data.get('version', '?')})")
+        return jsonify(_reply(st))
+
+
+@app.get("/api/wait")
+@pc_auth
+def api_wait(name):
+    """Long-poll: answers as soon as a command is waiting (live mode)."""
+    timeout = min(30.0, float(request.args.get("t", 25)))
+    end = time.time() + timeout
+    with LOCK:
+        st = pc_state(name)
+        st["last_seen"] = time.time()
+        while not st["queue"] and time.time() < end \
+                and st["live_until"] > time.time():
+            st["cond"].wait(min(1.0, end - time.time()))
+        st["last_seen"] = time.time()
+        return jsonify(_reply(st))
+
+
+@app.post("/api/shot")
+@pc_auth
+def api_shot(name):
+    img = request.get_data()
+    if not img or len(img) > 3_000_000:
+        return jsonify(error="bad image"), 400
+    with LOCK:
+        st = pc_state(name)
+        st["shot"], st["shot_time"] = img, time.time()
+        st["shot_size"] = request.headers.get("X-Screen", "")
+    return jsonify(ok=True)
+
+
+@app.post("/api/ack")
+@pc_auth
+def api_ack(name):
+    d = request.get_json(silent=True) or {}
+    with LOCK:
+        st = pc_state(name)
+        st["acks"][str(d.get("id"))] = d
+        add_log(st, f"{'✔' if d.get('ok') else '✖'} {d.get('cmd', '')} "
+                    f"{d.get('msg', '')}".strip())
+    return jsonify(ok=True)
+
+
+# ------------------------------------------------------------ dashboard
+def admin_password():
+    return os.environ.get("KP_ADMIN_PASSWORD", "")
+
+
+def login_required(fn):
+    @wraps(fn)
+    def inner(*a, **kw):
+        if os.environ.get("KP_NO_LOGIN") == "1" or session.get("ok"):
+            return fn(*a, **kw)
+        if request.path.startswith("/ui/"):
+            return jsonify(error="login"), 401
+        return redirect(url_for("login", next=request.path))
+    return inner
+
+
+def pc_by_name(name):
+    for t, info in PCS.items():
+        if info["name"] == name:
+            return t
+    abort(404)
+
+
+def summary(name):
+    st = pc_state(name)
+    s = st["status"]
+    age = time.time() - st["last_seen"] if st["last_seen"] else None
+    online = age is not None and age < ONLINE_SECS
+    state = "offline"
+    if online:
+        state = s.get("state", "stopped")
+    return {"name": name, "online": online, "age": age, "state": state,
+            "live": st["live_until"] > time.time(),
+            "project": s.get("project", ""), "sequence": s.get("sequence", ""),
+            "step": s.get("step", ""), "loop": s.get("loop", ""),
+            "status": s.get("status", ""), "error": s.get("error", ""),
+            "read": s.get("read", ""), "vars": s.get("vars", {}),
+            "counts": s.get("counts", {}), "projects": s.get("projects", []),
+            "keys_allowed": bool(s.get("keys_allowed")),
+            "version": s.get("version", ""), "pc": s.get("pc", ""),
+            "shot_time": st["shot_time"], "log": st["log"][-60:],
+            "started": s.get("started", 0),
+            "ip": st["ip"]}
+
+
+@app.route("/login", methods=["GET", "POST"])
+def login():
+    err = ""
+    if request.method == "POST":
+        pw = request.form.get("password", "")
+        if admin_password() and hmac.compare_digest(pw, admin_password()):
+            session["ok"] = True
+            session.permanent = True
+            return redirect(request.args.get("next") or "/")
+        err = "Wrong password" if admin_password() else \
+            "Set KP_ADMIN_PASSWORD on the server first"
+    return render_template_string(LOGIN_HTML, err=err)
+
+
+@app.get("/logout")
+def logout():
+    session.clear()
+    return redirect("/login")
+
+
+@app.get("/")
+@login_required
+def home():
+    return render_template_string(HOME_HTML)
+
+
+@app.get("/pc/<name>")
+@login_required
+def pc_page(name):
+    pc_by_name(name)
+    return render_template_string(PC_HTML, name=name)
+
+
+@app.get("/ui/pcs")
+@login_required
+def ui_pcs():
+    with LOCK:
+        return jsonify([summary(i["name"]) for i in PCS.values()])
+
+
+@app.post("/ui/pcs")
+@login_required
+def ui_add_pc():
+    name = (request.get_json(silent=True) or {}).get("name", "").strip()
+    if not name or len(name) > 40 or any(c in name for c in "/\\?#<>\"'"):
+        return jsonify(error="name: letters, numbers, - and spaces"), 400
+    with LOCK:
+        if any(i["name"] == name for i in PCS.values()):
+            return jsonify(error="that name exists"), 400
+        tok = "kp_" + secrets.token_urlsafe(24)
+        PCS[tok] = {"name": name, "created": time.time()}
+        save_pcs()
+    return jsonify(name=name, token=tok)
+
+
+@app.delete("/ui/pc/<name>")
+@login_required
+def ui_del_pc(name):
+    with LOCK:
+        t = pc_by_name(name)
+        del PCS[t]
+        save_pcs()
+        STATE.pop(name, None)
+    return jsonify(ok=True)
+
+
+@app.get("/ui/pc/<name>/state")
+@login_required
+def ui_state(name):
+    pc_by_name(name)
+    with LOCK:
+        st = pc_state(name)
+        if request.args.get("live") == "1":            # page is watching
+            st["live_until"] = time.time() + LIVE_SECS
+            st["cond"].notify_all()
+        return jsonify(summary(name))
+
+
+@app.post("/ui/pc/<name>/live")
+@login_required
+def ui_live(name):
+    pc_by_name(name)
+    on = bool((request.get_json(silent=True) or {}).get("on"))
+    with LOCK:
+        st = pc_state(name)
+        st["live_until"] = time.time() + LIVE_SECS if on else 0
+        add_log(st, "⚡ live ON" if on else "⚡ live off")
+        st["cond"].notify_all()
+    return jsonify(ok=True)
+
+
+@app.post("/ui/pc/<name>/cmd")
+@login_required
+def ui_cmd(name):
+    pc_by_name(name)
+    d = request.get_json(silent=True) or {}
+    cmd = d.get("cmd", "")
+    if cmd not in APP_CMDS | KEY_CMDS:
+        return jsonify(error="unknown command"), 400
+    args = {k: v for k, v in d.items() if k != "cmd"}
+    with LOCK:
+        st = pc_state(name)
+        cid = st["next_id"]
+        st["next_id"] += 1
+        st["queue"].append({"id": cid, "cmd": cmd, **args})
+        shown = {k: v for k, v in args.items() if k != "text"}
+        add_log(st, f"→ {cmd} {json.dumps(shown) if shown else ''}".strip())
+        st["cond"].notify_all()
+    return jsonify(id=cid)
+
+
+@app.get("/ui/pc/<name>/ack/<cid>")
+@login_required
+def ui_ack(name, cid):
+    pc_by_name(name)
+    with LOCK:
+        return jsonify(pc_state(name)["acks"].get(str(cid)) or {})
+
+
+@app.get("/ui/pc/<name>/shot.jpg")
+@login_required
+def ui_shot(name):
+    pc_by_name(name)
+    with LOCK:
+        img = pc_state(name)["shot"]
+    if not img:
+        abort(404)
+    return Response(img, mimetype="image/jpeg",
+                    headers={"Cache-Control": "no-store"})
+
+
+# ------------------------------------------------------------ pages
+BASE_CSS = """
+*{box-sizing:border-box}body{margin:0;font-family:Segoe UI,Roboto,Arial,sans-serif;
+background:#f4f6fd;color:#1e293b}
+header{background:#312e81;color:#fff;padding:12px 16px;display:flex;align-items:center;
+gap:12px}header a{color:#fff;text-decoration:none}
+.bar{height:5px;background:linear-gradient(90deg,#4f46e5,#7c3aed,#db2777,#f97316)}
+main{padding:14px;max-width:1200px;margin:auto}
+.card{background:#fff;border-radius:14px;padding:14px;margin-bottom:12px;
+box-shadow:0 1px 3px #0001}
+button{border:0;border-radius:10px;padding:10px 14px;font-weight:600;font-size:15px;
+cursor:pointer;background:#e9edfb;color:#3730a3}button:hover{background:#dbe2fb}
+button.go{background:#059669;color:#fff}button.stop{background:#e11d48;color:#fff}
+button.main{background:#4f46e5;color:#fff}
+input,select{font-size:16px;padding:9px;border:2px solid #d5dcf2;border-radius:10px}
+.dot{display:inline-block;width:11px;height:11px;border-radius:50%;margin-right:6px}
+.running{background:#10b981}.paused{background:#f59e0b}.stopped{background:#94a3b8}
+.offline{background:#e11d48}
+.muted{color:#64748b;font-size:13px}.grid{display:grid;gap:12px}
+"""
+
+LOGIN_HTML = """<!doctype html><html><head><meta name=viewport
+content="width=device-width,initial-scale=1"><title>KeyPresser login</title>
+<style>""" + BASE_CSS + """</style></head><body><header>⌨ KeyPresser server</header>
+<div class=bar></div><main><div class=card style="max-width:380px;margin:40px auto">
+<h2>Login</h2><form method=post><input type=password name=password autofocus
+placeholder=Password style="width:100%"><br><br><button class=main>Login</button>
+<p style="color:#e11d48">{{err}}</p></form></div></main></body></html>"""
+
+HOME_HTML = """<!doctype html><html><head><meta name=viewport
+content="width=device-width,initial-scale=1"><title>KeyPresser PCs</title>
+<style>""" + BASE_CSS + """
+.pcs{grid-template-columns:repeat(auto-fill,minmax(280px,1fr))}
+.pc{cursor:pointer}.pc h3{margin:0 0 6px}</style></head><body>
+<header><b>⌨ KeyPresser</b><span style="flex:1"></span><a href=/logout>Logout</a></header>
+<div class=bar></div><main>
+<div class=card><b>Your PCs</b> <span class=muted id=info></span>
+<div style="float:right"><input id=newname placeholder="New PC name">
+<button onclick=addpc()>➕ Add PC</button></div><div id=tok class=muted></div></div>
+<div id=list class="grid pcs"></div></main>
+<script>
+async function load(){
+ let r=await fetch('/ui/pcs'); if(r.status==401){location='/login';return}
+ let pcs=await r.json(); let h='';
+ for(const p of pcs){
+  h+=`<div class="card pc" onclick="location='/pc/${encodeURIComponent(p.name)}'">
+  <h3><span class="dot ${p.online?p.state:'offline'}"></span>${p.name}
+  ${p.live?'<span style="color:#e11d48">⚡ LIVE</span>':''}</h3>
+  <div>${p.online?p.state:'offline'} · ${p.project||''} ${p.sequence?'· '+p.sequence:''}</div>
+  <div class=muted>${p.step||''}</div>
+  <div class=muted>${p.error?'⚠ '+p.error:''}</div>
+  <div class=muted>${p.age==null?'never connected':'seen '+Math.round(p.age)+' s ago'}</div></div>`}
+ document.getElementById('list').innerHTML=h||'<div class=card>No PCs yet - add one above.</div>';
+ document.getElementById('info').textContent=pcs.filter(p=>p.online).length+' online of '+pcs.length;
+}
+async function addpc(){
+ let n=document.getElementById('newname').value.trim(); if(!n)return;
+ let r=await fetch('/ui/pcs',{method:'POST',headers:{'Content-Type':'application/json'},
+  body:JSON.stringify({name:n})}); let d=await r.json();
+ document.getElementById('tok').innerHTML=d.token?
+  `✔ <b>${d.name}</b> token (paste in KeyPresser → ☁ Connect): <input value="${d.token}"
+  style="width:100%" onclick="this.select()">`:('✖ '+d.error); load();
+}
+load(); setInterval(load,3000);
+</script></body></html>"""
+
+PC_HTML = """<!doctype html><html><head><meta name=viewport
+content="width=device-width,initial-scale=1"><title>{{name}} - KeyPresser</title>
+<style>""" + BASE_CSS + """
+.two{grid-template-columns:minmax(300px,2fr) minmax(280px,1fr)}
+@media(max-width:800px){.two{grid-template-columns:1fr}}
+#screen{width:100%;border-radius:10px;background:#0f172a;min-height:120px;display:block}
+#screen.click{cursor:crosshair}.keys button{margin:3px;padding:8px 11px}
+.btns button{margin:3px}#log{font-family:Consolas,monospace;font-size:12px;
+white-space:pre-wrap;max-height:260px;overflow:auto;background:#0f172a;color:#cbd5e1;
+padding:8px;border-radius:10px}table{width:100%;font-size:14px}
+td{padding:3px 6px;border-bottom:1px solid #eef2ff}
+.live{background:#e11d48!important;color:#fff!important}
+</style></head><body>
+<header><a href=/>⬅</a><b>{{name}}</b><span id=badge></span><span style="flex:1"></span>
+<button id=livebtn onclick=toggleLive()>⚡ Live</button></header><div class=bar></div>
+<main><div class="grid two">
+<div>
+ <div class=card><div id=head style="font-size:18px;font-weight:600"></div>
+  <div id=step class=muted></div><div id=read class=muted></div>
+  <div id=err style="color:#e11d48"></div></div>
+ <div class=card><div style="display:flex;align-items:center;gap:8px">
+  <b>📺 Screen</b><span id=shotinfo class=muted></span><span style="flex:1"></span>
+  <select id=every onchange="cmd('shot',{every:+this.value})">
+   <option value=1>every 1 s</option><option value=2 selected>every 2 s</option>
+   <option value=5>every 5 s</option><option value=0>only when it changes</option></select>
+  <button onclick="cmd('shot')">📸 Now</button></div><br>
+  <img id=screen alt="No picture yet - turn on ⚡ Live or tap 📸 Now">
+  <div class=muted id=clickinfo></div></div>
+ <div class=card><b>⌨ Remote keyboard</b> <span id=kbinfo class=muted></span>
+  <div class=keys>
+   <button onclick="key('enter')">Enter</button><button onclick="key('tab')">Tab</button>
+   <button onclick="key('esc')">Esc</button><button onclick="key('backspace')">⌫</button>
+   <button onclick="key('up')">↑</button><button onclick="key('down')">↓</button>
+   <button onclick="key('left')">←</button><button onclick="key('right')">→</button>
+   <button onclick="key('space')">Space</button><button onclick="key('j')">j</button>
+   <button onclick="key('k')">k</button><button onclick="key('ctrl+enter')">Ctrl+Enter</button>
+   <button onclick="key('alt+left')">Alt+←</button><button onclick="key('f5')">F5</button>
+  </div><div style="display:flex;gap:6px;margin-top:6px">
+  <input id=combo placeholder="any key: ctrl+shift+t, shift+j, F5" style="flex:1">
+  <button onclick="key(document.getElementById('combo').value)">Press</button></div>
+  <div style="display:flex;gap:6px;margin-top:6px">
+  <input id=txt placeholder="type text on the PC" style="flex:1">
+  <button onclick="typeText()">Type</button></div></div>
+</div>
+<div>
+ <div class=card><b>App control</b><div class=btns>
+  <button class=go onclick="cmd('start')">▶ Start</button>
+  <button class=stop onclick="cmd('stop')">⏹ Stop</button>
+  <button onclick="cmd('pause')">⏸ Pause</button><button onclick="cmd('resume')">⏯ Resume</button>
+  <button onclick="cmd('restart_project')">🔁 Restart project</button>
+  <button onclick="cmd('skip_step')">⏭ Skip step</button>
+  <button onclick="cmd('next_loop')">🔄 Next loop</button>
+  <button onclick="gotoStep()">↩ Go to step…</button>
+  <button onclick="if(confirm('Restart KeyPresser on this PC?'))cmd('restart_app')">♻ Restart app</button>
+  </div><div style="display:flex;gap:6px;margin-top:8px">
+  <select id=proj style="flex:1"></select>
+  <button class=main onclick="cmd('open_project',{name:document.getElementById('proj').value})">📁 Open & start</button></div>
+  <div style="display:flex;gap:6px;margin-top:8px">
+  <input id=vname placeholder="variable" style="width:40%"><input id=vval placeholder="value" style="flex:1">
+  <button onclick="cmd('set_var',{name:vname.value,value:vval.value})">🧮 Set</button></div>
+  <div id=ack class=muted style="margin-top:6px"></div></div>
+ <div class=card><b>🏷 Variables</b><table id=vars></table>
+  <div id=counts class=muted></div></div>
+ <div class=card><b>Log</b><div id=log></div></div>
+</div></div></main>
+<script>
+const NAME={{name|tojson}}; const B='/ui/pc/'+encodeURIComponent(NAME);
+let live=false, S={}, lastShot=0;
+async function api(p,opt){let r=await fetch(B+p,opt); if(r.status==401){location='/login';throw 0} return r.json()}
+async function cmd(c,args){
+ let d=await api('/cmd',{method:'POST',headers:{'Content-Type':'application/json'},
+  body:JSON.stringify(Object.assign({cmd:c},args||{}))});
+ const a=document.getElementById('ack'); a.textContent='⏳ '+c+' sent…';
+ for(let i=0;i<40;i++){await new Promise(r=>setTimeout(r,500));
+  let k=await api('/ack/'+d.id); if(k.id){a.textContent=(k.ok?'✔ ':'✖ ')+c+' '+(k.msg||'');return}}
+ a.textContent='… '+c+' waiting for the PC (it checks every 15 s, faster in ⚡ Live)';
+}
+function key(k){if(k)cmd('key',{key:k})}
+function typeText(){let t=document.getElementById('txt'); if(t.value){cmd('type',{text:t.value}); t.value=''}}
+function gotoStep(){let n=prompt('Go to step number:'); if(n)cmd('goto_step',{n:+n})}
+async function toggleLive(){live=!live; await api('/live',{method:'POST',
+ headers:{'Content-Type':'application/json'},body:JSON.stringify({on:live})});
+ if(live)cmd('shot',{every:+document.getElementById('every').value}); paint()}
+function paint(){document.getElementById('livebtn').className=live?'live':'';
+ document.getElementById('livebtn').textContent=live?'⚡ LIVE (tap to stop)':'⚡ Live'}
+const img=document.getElementById('screen');
+img.addEventListener('click',e=>{ if(!S.keys_allowed)return;
+ const r=img.getBoundingClientRect(); const fx=(e.clientX-r.left)/r.width, fy=(e.clientY-r.top)/r.height;
+ if(confirm('Click on the PC here?'))cmd('click',{fx:fx,fy:fy})});
+async function tick(){
+ try{ S=await api('/state'+(live?'?live=1':''));}catch(e){return}
+ const st=S.online?S.state:'offline';
+ document.getElementById('badge').innerHTML=`<span class="dot ${st}"></span>${st}`;
+ document.getElementById('head').textContent=(S.project||'-')+(S.sequence?'  ·  '+S.sequence:'')+(S.loop?'  ·  loop '+S.loop:'');
+ document.getElementById('step').textContent=S.step||S.status||'';
+ document.getElementById('read').textContent=S.read?'Last read: '+S.read:'';
+ document.getElementById('err').textContent=S.error?'⚠ '+S.error:'';
+ document.getElementById('kbinfo').textContent=S.keys_allowed?'':'(turned off on this PC: KeyPresser → ☁ Connect → Allow remote keyboard)';
+ img.className=S.keys_allowed?'click':'';
+ document.getElementById('clickinfo').textContent=S.keys_allowed?'Tap the picture to click there.':'';
+ let v='';for(const k in (S.vars||{}))v+=`<tr><td><b>${k}</b></td><td>${String(S.vars[k]).slice(0,120)}</td></tr>`;
+ document.getElementById('vars').innerHTML=v||'<tr><td class=muted>none</td></tr>';
+ const c=S.counts||{};document.getElementById('counts').textContent=Object.keys(c).map(k=>k+': '+c[k]).join('  ·  ');
+ document.getElementById('log').textContent=(S.log||[]).join('\\n');
+ const sel=document.getElementById('proj'); const cur=sel.value;
+ if(sel.options.length!=(S.projects||[]).length){sel.innerHTML=(S.projects||[]).map(p=>`<option>${p}</option>`).join(''); if(cur)sel.value=cur}
+ if(S.live&&!live){live=true;paint()} if(!S.live&&live&&S.online){}
+ if(S.shot_time&&S.shot_time!=lastShot){lastShot=S.shot_time; img.src=B+'/shot.jpg?t='+lastShot;}
+ document.getElementById('shotinfo').textContent=S.shot_time?('picture '+Math.max(0,Math.round(Date.now()/1000-S.shot_time))+' s old'):'';
+}
+paint(); tick(); setInterval(tick,1000);
+</script></body></html>"""
+
+
+def main():
+    p = argparse.ArgumentParser()
+    p.add_argument("--host", default="0.0.0.0")
+    p.add_argument("--port", type=int, default=5055)
+    p.add_argument("--add-pc", default="")
+    a = p.parse_args()
+    if a.add_pc:
+        tok = "kp_" + secrets.token_urlsafe(24)
+        PCS[tok] = {"name": a.add_pc, "created": time.time()}
+        save_pcs()
+        print(tok)
+        return
+    try:
+        from waitress import serve
+        print(f"KeyPresser server on http://{a.host}:{a.port}  (waitress)")
+        serve(app, host=a.host, port=a.port, threads=32)
+    except ImportError:
+        print(f"KeyPresser server on http://{a.host}:{a.port}  (flask dev)")
+        app.run(host=a.host, port=a.port, threaded=True)
+
+
+if __name__ == "__main__":
+    main()

@@ -282,6 +282,195 @@ def span(a, b):
 
 
 
+
+# ------------------------------------------------------------ ☁ remote server
+APP_VERSION = "2.0"
+REMOTE = {"url": "", "token": "", "on": False, "keys": False}
+
+
+def _rhttp(method, path, body=None, raw=None, timeout=20, ctype=None):
+    import urllib.request
+    import urllib.error
+    url = REMOTE["url"].rstrip("/") + path
+    data = raw if raw is not None else (json.dumps(body).encode()
+                                        if body is not None else None)
+    h = {"Authorization": "Bearer " + REMOTE["token"]}
+    if data is not None:
+        h["Content-Type"] = ctype or "application/json"
+    req = urllib.request.Request(url, data=data, method=method, headers=h)
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as r:
+            return json.loads(r.read().decode("utf-8") or "{}")
+    except urllib.error.HTTPError as e:
+        if e.code == 401:
+            raise RuntimeError("server says: wrong token")
+        raise RuntimeError(f"server error {e.code}")
+    except urllib.error.URLError as e:
+        raise RuntimeError(f"cannot reach server ({e.reason})")
+
+
+def screen_jpeg(maxw=960, quality=45):
+    """Whole screen as a small JPEG (bytes, 'WxH')."""
+    from PIL import Image
+    vx, vy, vw, vh = virtual_screen()
+    scale = min(1.0, maxw / float(vw))
+    raw, W, H = _grab_bgra(vx, vy, vw, vh, scale)
+    img = Image.frombuffer("RGB", (W, H), raw, "raw", "BGRX", 0, 1)
+    import io
+    out = io.BytesIO()
+    img.save(out, "JPEG", quality=quality, optimize=False)
+    return out.getvalue(), f"{vw}x{vh}"
+
+
+class RemoteClient:
+    """Talks to your KeyPresser server: status out, commands in."""
+
+    def __init__(self, app):
+        self.app = app
+        self.live = False
+        self.connected = False
+        self.err = ""
+        self.last_ok = 0
+        self.every = 15.0
+        self.shot_every = 2.0
+        self.shot_now = False
+        self.last_hash = None
+        self.wake = threading.Event()
+        for fn in (self._hb_loop, self._live_loop, self._shot_loop):
+            threading.Thread(target=fn, daemon=True).start()
+
+    # -- loops
+    def _hb_loop(self):
+        while True:
+            if not (REMOTE["on"] and REMOTE["url"] and REMOTE["token"]):
+                self.connected, self.live = False, False
+                self.wake.wait(2)
+                self.wake.clear()
+                continue
+            try:
+                r = _rhttp("POST", "/api/hb", dict(self.app.rsnap), timeout=15)
+                self.connected, self.err, self.last_ok = True, "", time.time()
+                self._apply(r)
+            except Exception as e:
+                self.connected, self.err, self.live = False, str(e), False
+                self.wake.wait(5)
+                self.wake.clear()
+                continue
+            self.wake.wait(self.every)
+            self.wake.clear()
+
+    def _live_loop(self):
+        while True:
+            if not (self.live and self.connected):
+                time.sleep(0.3)
+                continue
+            try:
+                self._apply(_rhttp("GET", "/api/wait?t=10", timeout=20))
+            except Exception:
+                time.sleep(1)
+
+    def _shot_loop(self):
+        last = 0
+        while True:
+            time.sleep(0.25)
+            if not (REMOTE["on"] and self.connected):
+                continue
+            due = self.shot_now or (self.live and self.shot_every > 0 and
+                                    time.time() - last >= self.shot_every)
+            change = self.live and self.shot_every == 0 and \
+                time.time() - last >= 1.0
+            if not (due or change):
+                continue
+            last = time.time()
+            forced, self.shot_now = self.shot_now, False
+            try:
+                img, size = screen_jpeg()
+                import hashlib
+                hsh = hashlib.md5(img).hexdigest()
+                if change and not forced and hsh == self.last_hash:
+                    continue
+                self.last_hash = hsh
+                import urllib.request
+                req = urllib.request.Request(
+                    REMOTE["url"].rstrip("/") + "/api/shot", data=img,
+                    method="POST", headers={
+                        "Authorization": "Bearer " + REMOTE["token"],
+                        "Content-Type": "image/jpeg", "X-Screen": size})
+                urllib.request.urlopen(req, timeout=20).read()
+            except Exception as e:
+                self.err = f"screenshot: {e}"
+
+    # -- commands
+    def _apply(self, r):
+        was = self.live
+        self.live = bool(r.get("live"))
+        self.every = float(r.get("every", 15)) if self.live else \
+            float(r.get("every", 15))
+        if self.live and not was:
+            self.shot_now = True
+            self.wake.set()
+        for c in r.get("cmds") or []:
+            threading.Thread(target=self._run, args=(c,), daemon=True).start()
+
+    def _ack(self, c, ok, msg=""):
+        try:
+            _rhttp("POST", "/api/ack", {"id": c.get("id"), "cmd": c.get("cmd"),
+                                        "ok": bool(ok), "msg": msg},
+                   timeout=10)
+        except Exception:
+            pass
+
+    def _run(self, c):
+        n = c.get("cmd", "")
+        a = self.app
+        try:
+            if n in ("key", "type", "click"):
+                if not REMOTE["keys"]:
+                    return self._ack(c, False, "remote keyboard is OFF on "
+                                     "this PC (☁ Connect → Allow)")
+                a.sending = True
+                try:
+                    if n == "key":
+                        keys = parse_keys(str(c.get("key", "")))
+                        for k in keys:
+                            a.kbc.press(k)
+                            time.sleep(0.02)
+                        for k in reversed(keys):
+                            a.kbc.release(k)
+                            time.sleep(0.01)
+                        msg = str(c.get("key"))
+                    elif n == "type":
+                        a.kbc.type(str(c.get("text", "")))
+                        msg = f"{len(str(c.get('text', '')))} letters"
+                    else:
+                        vx, vy, vw, vh = virtual_screen()
+                        x = int(vx + float(c.get("fx", 0)) * vw)
+                        y = int(vy + float(c.get("fy", 0)) * vh)
+                        a.msc.position = (x, y)
+                        time.sleep(0.05)
+                        a.msc.click(Button.left, 1)
+                        msg = f"at {x},{y}"
+                finally:
+                    a.sending = False
+                a.log(f"remote {n} {msg}")
+                self.shot_now = self.live
+                return self._ack(c, True, msg)
+            if n == "shot":
+                if "every" in c:
+                    self.shot_every = max(0.0, float(c.get("every") or 0))
+                self.shot_now = True
+                return self._ack(c, True, "picture sent")
+            box = queue.Queue()
+            a.root.after(0, lambda: box.put(a.remote_exec(c)))
+            ok, msg = box.get(timeout=10)
+            a.log(f"remote {n} {'ok' if ok else 'fail'} {msg}")
+            self._ack(c, ok, msg)
+            self.wake.set()                      # send fresh status now
+        except ValueError as e:
+            self._ack(c, False, str(e))
+        except Exception as e:
+            self._ack(c, False, f"error: {e}")
+
 # ------------------------------------------------------------ AI (Gemini)
 GEMINI = {"key": "", "base": "https://generativelanguage.googleapis.com"}
 AI_DEFAULT_MODEL = "gemini-flash-latest"
@@ -2577,6 +2766,83 @@ def ai_source_text(st, variables):
     if not t:
         raise RuntimeError("no text found on the screen")
     return t
+
+
+class ConnectDialog(Dialog):
+    """☁ Connect this PC to your KeyPresser server."""
+
+    def __init__(self, app):
+        super().__init__(app.root, "Connect to server")
+        self.app = app
+        b = self.body
+        self.url = tk.StringVar(value=REMOTE["url"])
+        self.tok = tk.StringVar(value=REMOTE["token"])
+        self.on = tk.BooleanVar(value=REMOTE["on"])
+        self.keys = tk.BooleanVar(value=REMOTE["keys"])
+        self.label(b, "☁  Connect to your server", size=15).pack(anchor="w")
+        self.label(b, "Your server shows this PC, and can start / stop / "
+                      "restart KeyPresser and see the screen when ⚡ Live.",
+                   size=10, bold=False, fg="#555").pack(anchor="w")
+        self.label(b, "Server address:").pack(anchor="w", pady=(10, 0))
+        tk.Entry(b, textvariable=self.url, font=(FONT, sz(13)), width=40,
+                 **FIELD).pack(fill="x", ipady=sz(5))
+        self.label(b, "Example: https://kp.yourserver.com  or  "
+                      "http://192.168.1.10:5055", size=10, bold=False,
+                   fg="#666").pack(anchor="w")
+        self.label(b, "This PC's token (from the server → ➕ Add PC):").pack(
+            anchor="w", pady=(10, 0))
+        tr = tk.Frame(b, bg=self.BG)
+        tr.pack(fill="x")
+        self.te = tk.Entry(tr, textvariable=self.tok, show="•",
+                           font=(FONT, sz(13)), **FIELD)
+        self.te.pack(side="left", fill="x", expand=True, ipady=sz(5))
+
+        def paste():
+            try:
+                self.tok.set(self.clipboard_get().strip())
+            except Exception:
+                pass
+        soft_button(tr, "📋", paste, size=11, padx=8).pack(side="left",
+                                                          padx=(4, 0))
+        soft_button(tr, "👁", lambda: self.te.config(
+            show="" if self.te.cget("show") else "•"), size=11, padx=8
+                    ).pack(side="left", padx=(4, 0))
+        Toggle(b, "Connected (send status, accept commands)", self.on
+               ).pack(fill="x", pady=(12, 4))
+        Toggle(b, "Allow remote keyboard & click (from ⚡ Live)", self.keys
+               ).pack(fill="x", pady=(0, 4))
+        self.label(b, "Off = the server can only control KeyPresser itself "
+                      "(start, stop, projects …), not type or click.",
+                   size=10, bold=False, fg="#666").pack(anchor="w")
+        soft_button(b, "✔ Test connection", self.test).pack(anchor="w",
+                                                           pady=(10, 0))
+        self.info = self.label(b, "", size=10, bold=False)
+        self.info.pack(anchor="w", pady=(4, 0))
+        r = app.remote
+        if r and r.connected:
+            self.info.config(text="🟢 connected now", fg="#059669")
+        elif r and r.err:
+            self.info.config(text=f"✖ {r.err}", fg=RED)
+        self.footer()
+
+    def test(self):
+        old = dict(REMOTE)
+        REMOTE.update(url=self.url.get().strip(), token=self.tok.get().strip())
+        self.info.config(text="⏳ connecting…", fg="#555")
+        self.update()
+        try:
+            _rhttp("POST", "/api/hb", dict(self.app.rsnap), timeout=10)
+            self.info.config(text="✔ The server answered - it works",
+                             fg="#059669")
+        except Exception as e:
+            self.info.config(text=f"✖ {e}", fg=RED)
+        REMOTE.update(old)
+
+    def ok(self):
+        self.result = {"url": self.url.get().strip(),
+                       "token": self.tok.get().strip(), "on": self.on.get(),
+                       "keys": self.keys.get()}
+        self.destroy()
 
 
 class GeminiKeyDialog(Dialog):
@@ -5619,6 +5885,10 @@ class App:
         self.worker = None
         self.kbc = keyboard.Controller()
         self.msc = mouse.Controller()
+        self.rjump, self.rset = None, []
+        self.t_started = time.time()
+        self.rsnap = {}
+        self.remote = None
         self.sending = False
         self.mini = None
         self.mini_rect = None
@@ -5628,6 +5898,13 @@ class App:
         self.mini_compact = bool(s.get("mini_compact", False))
         if s.get("gemini_key"):
             GEMINI["key"] = key_load(s.get("gemini_key"))
+        if isinstance(s.get("remote"), dict) and not getattr(
+                self, "_remote_loaded", False):
+            rm = s["remote"]
+            REMOTE.update(url=rm.get("url", ""),
+                          token=key_load(rm.get("token", "")),
+                          on=bool(rm.get("on")), keys=bool(rm.get("keys")))
+            self._remote_loaded = True
         APP_REF[:] = [self]
         self.win_geom = s.get("win_geom", "")
         self.win_zoomed = bool(s.get("win_zoomed", False))
@@ -5692,6 +5969,11 @@ class App:
             root.after(800, self.open_seq_list)
         if args.open_step_editor is not None:
             root.after(800, lambda: self.edit_step(args.open_step_editor))
+        if args.remote_url:
+            REMOTE.update(url=args.remote_url, token=args.remote_token,
+                          on=True, keys=bool(args.remote_allow_keys))
+        self.remote = RemoteClient(self)
+        root.after(300, self._remote_tick)
         if args.gemini_base:
             GEMINI["base"] = args.gemini_base
         if args.gemini_key:
@@ -5778,6 +6060,9 @@ class App:
                 "hide": self.hide.get(), "ui_size": self.ui_size,
                 "mini_compact": self.mini_compact,
                 "gemini_key": key_save(GEMINI["key"]),
+                "remote": {"url": REMOTE["url"],
+                           "token": key_save(REMOTE["token"]),
+                           "on": REMOTE["on"], "keys": REMOTE["keys"]},
                 "win_geom": self._normal_geom(),
                 "win_zoomed": self._is_zoomed(), "dlg_sizes": DIALOG_SIZES,
                 "pvars": self.pvars, "gvars": self.gvars}
@@ -5826,6 +6111,155 @@ class App:
         self._rebuild(s, tab)
         self._save_settings()
         self.status.set(f"Opened project \u201c{name}\u201d")
+
+    # ---------------------------------------------------------- ☁ remote
+    def open_connect(self):
+        r = ConnectDialog(self).run()
+        if r:
+            REMOTE.update(r)
+            self._save_settings()
+            if self.remote:
+                self.remote.wake.set()
+
+    def _rsnapshot(self):
+        lv = self.live if (self.live and self.running()) else {}
+        rd = lv.get("read") or {}
+        st = self.status.get()
+        run = self.running()
+        state = ("paused" if run and self.pause.is_set() else
+                 "running" if run else "stopped")
+        if time.time() - getattr(self, "_plist_t", 0) > 10:
+            self._plist, self._plist_t = list_projects(), time.time()
+        vs = lv.get("vars") if run else None
+        if vs is None:
+            vs = dict(APP_VARS)
+        return {"version": APP_VERSION,
+                "pc": os.environ.get("COMPUTERNAME", ""), "state": state,
+                "project": self.project,
+                "sequence": (self.seqs[self.cur]["name"] if self.seqs and
+                             0 <= self.cur < len(self.seqs) else ""),
+                "step": lv.get("step", "") if run else "", "status": st,
+                "read": str(rd.get("text", ""))[:300],
+                "error": st if st.startswith("✖") else "",
+                "vars": {k: (v[:200] if isinstance(v, str) else fmt(v))
+                         for k, v in list(vs.items())[:60]},
+                "counts": dict(lv.get("counts") or {}),
+                "projects": self._plist, "keys_allowed": REMOTE["keys"],
+                "started": self.t_started,
+                "live": bool(self.remote and self.remote.live)}
+
+    def _remote_tick(self):
+        try:
+            self.rsnap = self._rsnapshot()
+            r = self.remote
+            if r and r.live:
+                self.cloud_btn.config(text="⚡ LIVE", bg=RED,
+                                      activebackground=RED)
+                if not self.root.title().startswith("⚡"):
+                    self.root.title("⚡ LIVE - remote view on · " +
+                                    self.root.title())
+            else:
+                ok = r and r.connected
+                self.cloud_btn.config(
+                    text="☁ ✔" if ok else ("☁ ✖" if REMOTE["on"] else "☁"),
+                    bg="#059669" if ok else "#4338ca",
+                    activebackground="#10b981" if ok else "#6366f1")
+                if self.root.title().startswith("⚡"):
+                    self.root.title(self.root.title().split(" · ", 1)[-1])
+        except Exception:
+            pass
+        self.root.after(700, self._remote_tick)
+
+    def _after_stop(self, fn):
+        self.stop.set()
+
+        def later():
+            if self.running():
+                self.root.after(150, later)
+            else:
+                fn()
+        later()
+
+    def remote_exec(self, c):
+        """A command from the server (runs on the main thread)."""
+        n = c.get("cmd")
+        run = self.running()
+        if n == "start":
+            if run:
+                return True, "already running"
+            self.start()
+            return (self.running(), "started" if self.running() else
+                    "could not start (no steps?)")
+        if n == "stop":
+            if not run:
+                return True, "was not running"
+            self.stop.set()
+            return True, "stopping"
+        if n in ("pause", "resume"):
+            if not run:
+                return False, "not running"
+            if (n == "pause") != self.pause.is_set():
+                self.toggle_pause()
+            return True, "paused" if n == "pause" else "resumed"
+        if n == "restart_project":
+            def go():
+                if self.seqs:
+                    self.switch_seq(0, save=False)
+                self.start()
+            self._after_stop(go) if run else go()
+            return True, "restarting the project from step 1"
+        if n == "open_project":
+            name = str(c.get("name", ""))
+            if name not in list_projects():
+                return False, f"no project \u201c{name}\u201d on this PC"
+            self._after_stop(lambda: self._chain_to(name)) if run else \
+                self._chain_to(name)
+            return True, f"opening \u201c{name}\u201d"
+        if n == "restart_app":
+            self.root.after(400, lambda: self._restart_app(run))
+            return True, "restarting KeyPresser"
+        if n in ("skip_step", "next_loop", "goto_step"):
+            if not run:
+                return False, "not running"
+            if self.mode() != "sequence":
+                return False, "only works when a sequence is running"
+            self.rjump = ("goto", max(1, int(fnum(c.get("n"), 1)))) \
+                if n == "goto_step" else (n,)
+            return True, {"skip_step": "skipping this step",
+                          "next_loop": "going to the next loop"}.get(
+                n, f"going to step {self.rjump[-1]}")
+        if n == "set_var":
+            nm, val = str(c.get("name", "")).strip(), str(c.get("value", ""))
+            if not VAR_RE.match(nm):
+                return False, "bad variable name"
+            if run:
+                self.rset.append((nm, val))
+                return True, f"{nm} = {val} (this run)"
+            tgt = (self.gvars if nm in self.gvars and nm not in self.pvars
+                   else self.pvars)
+            tgt[nm] = val
+            APP_VARS[nm] = val
+            self._save_settings()
+            return True, f"{nm} = {val} (saved)"
+        if n == "get_terms":
+            return False, "search terms sync comes in the next update"
+        return False, "unknown command"
+
+    def _restart_app(self, was_running):
+        args = [a_ for a_ in sys.argv[1:] if a_ != "--start"]
+        if was_running:
+            args.append("--start")
+        if getattr(sys, "frozen", False):
+            cmd = [sys.executable] + args
+        else:
+            cmd = [sys.executable, os.path.abspath(sys.argv[0])] + args
+        self.stop.set()
+        try:
+            subprocess.Popen(cmd, close_fds=True)
+        except Exception as e:
+            self.status.set(f"✖ restart failed: {e}")
+            return
+        self.close()
 
     def open_script(self):
         if self.running():
@@ -6032,6 +6466,10 @@ class App:
                                    abg="#6366f1", size=12, padx=12, pady=7)
         self.proj_btn.pack(side="left")
         keyboard_button(topbar).pack(side="right")
+        self.cloud_btn = big_button(topbar, "☁", self.open_connect,
+                                    bg="#4338ca", abg="#6366f1", size=12,
+                                    padx=9, pady=6)
+        self.cloud_btn.pack(side="right", padx=(0, 6))
         big_button(topbar, "📝", self.open_script, bg="#0891b2",
                    abg="#06b6d4", size=12, padx=9, pady=6
                    ).pack(side="right", padx=(0, 6))
@@ -7057,6 +7495,7 @@ class App:
     def start(self):
         if self.running():
             return
+        self.rjump, self.rset = None, []
         delay = max(0, int(fnum(self.delay.get(), 3)))
         if self.mode() == "sequence":
             if not self.steps:
@@ -7354,6 +7793,8 @@ class App:
 
     def wait_until(self, t):
         while not self.stop.is_set():
+            if self.rjump:
+                return True                     # remote skip / jump
             if self.pause.is_set():
                 time.sleep(0.05)
                 continue
@@ -7643,6 +8084,23 @@ class App:
         n, loop = ctx["n"], ctx["loop"]
         i = 0
         while i < len(steps) and not self.stop.is_set():
+            while self.rset:                     # remote: set a variable
+                nm_, v_ = self.rset.pop(0)
+                ctx["vars"][nm_] = var_num(v_)
+                ctx["raw"][nm_] = v_
+                self.q.put(("live", {"vars": dict(ctx["vars"])}))
+            rj = self.rjump
+            if rj:
+                if rj[0] == "skip_step":
+                    self.rjump = None
+                elif prefix:
+                    return "rjump"
+                else:
+                    self.rjump = None
+                    if rj[0] == "next_loop":
+                        return "nextloop"
+                    i = max(0, min(len(steps) - 1, rj[1] - 1))
+                    self.log(f"seq {ctx['loop']} remote goto {i + 1}")
             spent = 0.0          # time a step already used of its wait
             st = resolve_vars(steps[i], ctx["vars"])
             nxt = i + 1
@@ -7995,6 +8453,8 @@ class App:
             if gap > 0:
                 self.q.put(("status", f"{label} · waiting {gap:.1f}s"))
                 self.wait(gap, "wait before next step")
+            if sig == "rjump" and not prefix:
+                continue                         # handled at the loop top
             if sig:
                 return sig
             i = nxt
@@ -8332,6 +8792,9 @@ def main():
     p.add_argument("--open-gmail", action="store_true")
     p.add_argument("--open-vars", action="store_true")
     p.add_argument("--gemini-base", default="")
+    p.add_argument("--remote-url", default="")
+    p.add_argument("--remote-token", default="")
+    p.add_argument("--remote-allow-keys", action="store_true")
     p.add_argument("--gemini-key", default="")
     p.add_argument("--dialog-zoom", action="store_true")
     p.add_argument("--dialog-scroll", type=float, default=None)
