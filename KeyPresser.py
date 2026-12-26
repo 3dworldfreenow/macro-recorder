@@ -716,8 +716,12 @@ tasklist /FI "PID eq {pid}" 2>nul | find "{pid}" >nul && (ping -n 2 127.0.0.1 >n
 {copy}
 start "" "{exe}" {args}
 """)
+    # a clean environment, or a new single .exe thinks it is our helper
+    env = {k: v for k, v in os.environ.items()
+           if not k.upper().startswith(("_PYI", "_MEI"))}
+    env["PYINSTALLER_RESET_ENVIRONMENT"] = "1"
     subprocess.Popen(["cmd", "/c", bat], creationflags=0x08000000,
-                     close_fds=True)                 # CREATE_NO_WINDOW
+                     close_fds=True, env=env)        # CREATE_NO_WINDOW
     return bat
 REMOTE = {"url": "", "token": "", "on": False, "keys": False}
 
@@ -7541,7 +7545,10 @@ class App:
             cmd = [sys.executable, os.path.abspath(sys.argv[0])] + args
         self.stop.set()
         try:
-            subprocess.Popen(cmd, close_fds=True)
+            env = {k: v for k, v in os.environ.items()
+                   if not k.upper().startswith(("_PYI", "_MEI"))}
+            env["PYINSTALLER_RESET_ENVIRONMENT"] = "1"
+            subprocess.Popen(cmd, close_fds=True, env=env)
         except Exception as e:
             self.status.set(f"✖ restart failed: {e}")
             return
