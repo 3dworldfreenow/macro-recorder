@@ -375,7 +375,17 @@ class WebUI:
                 except ValueError:
                     return self._send(400, "{}")
                 box = queue.Queue()
-                ui.app.root.after(0, lambda: box.put(ui.app.web_exec(c)))
+                def run_it():
+                    try:
+                        res = ui.app.web_exec(c)
+                    except Exception as e:
+                        res = (False, f"error: {e}")
+                    try:
+                        ui.app.wstate = ui.app._wsnapshot()
+                    except Exception:
+                        pass
+                    box.put(res)
+                ui.app.root.after(0, run_it)
                 try:
                     ok, msg = box.get(timeout=5)
                 except queue.Empty:
