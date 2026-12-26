@@ -2726,6 +2726,7 @@ class StepDialog(Dialog):
             "next to word": "Next to word",
             "random": "Random (new each time)"}.get(s.get("which"), "First"))
         self.f_n = tk.StringVar(value=str(s.get("n", 1)))
+        self.f_chance = tk.StringVar(value=fmt(s.get("chance", 100)))
         self.nx = tk.StringVar(value=str(s.get("nx", 0)))
         self.ny = tk.StringVar(value=str(s.get("ny", 0)))
         self.f_near = tk.StringVar(value=s.get("near", ""))
@@ -3061,6 +3062,28 @@ class StepDialog(Dialog):
         self.label(fa, "Read with:").pack(anchor="w", pady=(6, 0))
         Choice(fa, self.method, ["Auto", "Windows text", "OCR (picture)"],
                cols=3, size=11).pack(fill="x", pady=(2, 4))
+        cr = tk.Frame(fa, bg="#fdf4ff", padx=sz(8), pady=sz(5))
+        cr.pack(fill="x", pady=(2, 2))
+        self.label(cr, "🎲 Click chance:  ").pack(side="left")
+        NumField(cr, self.f_chance, step=5, minv=0, maxv=100, width=4
+                 ).pack(side="left")
+        self.label(cr, " %", bold=False).pack(side="left")
+        for t_ in ("100", "50", "33", "10"):
+            soft_button(cr, f"{t_}%", lambda v=t_: self.f_chance.set(v),
+                        size=10, padx=6, pady=2).pack(side="left",
+                                                      padx=(4, 0))
+        self.f_ch_hint = self.label(fa, "", size=10, bold=False, fg="#86198f")
+        self.f_ch_hint.pack(anchor="w", pady=(0, 6))
+
+        def _fch(*a):
+            c_ = fnum(self.f_chance.get(), 100)
+            self.f_ch_hint.config(
+                text="   100% = always clicks when found." if c_ >= 100 else
+                f"   When found, it clicks about {fmt(c_)}% of the time "
+                f"(random). Other times it does not click and just goes "
+                f"to the next step.")
+        self.f_chance.trace_add("write", _fch)
+        _fch()
         self.label(fa, "If it finds more than one, click:").pack(anchor="w")
         Choice(fa, self.f_which, ["First", "Last", "Number",
                                   "Nearest to spot", "Next to word",
@@ -4140,6 +4163,9 @@ class StepDialog(Dialog):
                       on_no=self.on_no.get(),
                       no_step=max(1, int(fnum(self.no_step.get(), 1))),
                       yes_seq=self.yes_seq.get(), no_seq=self.no_seq.get())
+            ch_ = max(0, min(100, fnum(self.f_chance.get(), 100)))
+            if ch_ < 100:
+                st["chance"] = ch_
             if not st["keyword"]:
                 messagebox.showerror("Step", "Type the word to find",
                                      parent=self)
@@ -4948,7 +4974,10 @@ def describe(st):
         return (f"🔢 {nm} = {how}{use}{chk} → ✔ {action_text(st, True)} / "
                 f"✖ {action_text(st, False)}")
     elif t == "find":
-        return (f"🎯 Find & click: {find_rule_text(st)} → "
+        ch_ = fnum(st.get("chance", 100), 100)
+        return (f"🎯 Find & click"
+                + (f" (🎲 {fmt(ch_)}%)" if ch_ < 100 else "")
+                + f": {find_rule_text(st)} → "
                 f"✔ {action_text(st, True)} / ✖ {action_text(st, False)}")
     elif t == "group":
         subs = st.get("steps", [])
@@ -7279,6 +7308,18 @@ class App:
                 target, ms, src = self.do_find(st, label)
                 ok = target is not None
                 n["read"] += 1
+                ch_ = fnum(st.get("chance", 100), 100)
+                if ok and ch_ < 100 and random.uniform(0, 100) >= ch_:
+                    self.log(f"seq {loop} {sid} find skip {fmt(ch_)} "
+                             f"{target['text']!r}")
+                    self.q.put(("read", {
+                        "text": f"{len(ms)} found · 🎲 not clicked this time",
+                        "src": src, "ok": True, "rule": find_rule_text(st),
+                        "final": True, "action": "next step"}))
+                    self.q.put(("status", f"{label} · ✔ found · 🎲 not "
+                                          f"clicked this time ({fmt(ch_)}% "
+                                          f"chance) → next step"))
+                    ok = None
                 if ok:
                     l_, t_, r_, b_ = target["rect"]
                     cx = int((l_ + r_) / 2) + int(fnum(st.get("dx", 0)))
@@ -7287,20 +7328,24 @@ class App:
                     n["click"] += 1
                     self.log(f"seq {loop} {sid} find found {cx} {cy} "
                              f"{target['text']!r}")
-                else:
+                elif ok is not None:
                     self.log(f"seq {loop} {sid} find notfound {len(ms)}")
                 self.q.put(("count", n))
-                self.q.put(("read", {
-                    "text": (f"{len(ms)} found · clicked #{ms.index(target) + 1}"
-                             f" \u201c{target['text'][:40]}\u201d" if ok else
-                             f"not found ({len(ms)} matches)"),
-                    "src": src, "ok": ok, "rule": find_rule_text(st),
-                    "final": True, "action": action_text(st, ok)}))
-                self.q.put(("status", f"{label} · {'✔ clicked' if ok else '✖ not found'}"
-                                      f" → {action_text(st, ok)}"))
-                ret, sig, nxt = self._branch(st, ok, ctx, steps, nxt, "Find")
-                if ret:
-                    return ret
+                if ok is not None:
+                    self.q.put(("read", {
+                        "text": (f"{len(ms)} found · clicked "
+                                 f"#{ms.index(target) + 1} \u201c"
+                                 f"{target['text'][:40]}\u201d" if ok else
+                                 f"not found ({len(ms)} matches)"),
+                        "src": src, "ok": ok, "rule": find_rule_text(st),
+                        "final": True, "action": action_text(st, ok)}))
+                    self.q.put(("status", f"{label} · "
+                                          f"{'✔ clicked' if ok else '✖ not found'}"
+                                          f" → {action_text(st, ok)}"))
+                    ret, sig, nxt = self._branch(st, ok, ctx, steps, nxt,
+                                                 "Find")
+                    if ret:
+                        return ret
             if self.stop.is_set():
                 return "stop"
             gap = random.uniform(st.get("amin", 0), st.get("amax", 0))

@@ -670,6 +670,29 @@ jobs:
           Get-Process pwsh -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowTitle -eq "FindTest" } | Stop-Process -ErrorAction SilentlyContinue
           "BRANCH VARIABLE TEST PASSED"
 
+      - name: Test Find click chance 33%
+        shell: pwsh
+        run: |
+          Get-Process pwsh -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowTitle -eq "FindTest" } | Stop-Process -ErrorAction SilentlyContinue
+          Remove-Item findtest_clicks.txt, ch_log.txt -ErrorAction SilentlyContinue
+          Start-Process pwsh -ArgumentList "-NoProfile -File tests\findtest.ps1" -WorkingDirectory $pwd
+          Start-Sleep 7
+          (New-Object -ComObject WScript.Shell).AppActivate("FindTest") | Out-Null
+          $c = (Get-Content findtest_pos.txt).Split(' '); $cx=[int]$c[0]; $cy=[int]$c[1]
+          $fnd = @{type="find"; keyword="Accept"; fmode="equals"; whole=$false; x=$cx; y=$cy; aw=480; ah=320; method="uia"; which="first"; button="Left"; dx=0; dy=0; on_yes="Continue"; on_no="Stop"; chance=33; amin=0.05; amax=0.05}
+          @{loops=30; steps=@($fnd)} | ConvertTo-Json -Depth 8 | Set-Content seq_ch.json -Encoding utf8
+          $a = "--mode sequence --seq-file $pwd\seq_ch.json --start --no-settings --delay 1 --quit-when-done --log $pwd\ch_log.txt"
+          Start-Process dist\KeyPresser\KeyPresser.exe -ArgumentList $a -PassThru | Wait-Process -Timeout 120 -ErrorAction SilentlyContinue
+          $found = @(Get-Content ch_log.txt | Select-String "find found").Count
+          $skip = @(Get-Content ch_log.txt | Select-String "find skip").Count
+          $clicks = @(Get-Content findtest_clicks.txt -ErrorAction SilentlyContinue).Count
+          "clicked $found, skipped $skip, button saw $clicks clicks (of 30)"
+          if ($found + $skip -ne 30) { throw "30 tries expected" }
+          if ($clicks -ne $found) { throw "button clicks should equal found" }
+          if ($found -lt 2 -or $found -gt 20) { throw "33% of 30 should be about 10 (got $found)" }
+          Get-Process pwsh -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowTitle -eq "FindTest" } | Stop-Process -ErrorAction SilentlyContinue
+          "FIND CHANCE TEST PASSED"
+
       - name: Test Draw box (drag 300,300 -> 500,420)
         shell: pwsh
         run: |
