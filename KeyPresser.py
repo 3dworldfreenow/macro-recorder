@@ -7660,19 +7660,19 @@ class App:
                         opts = dict(st, browser=acc["browser"],
                                     profile_dir=acc.get("profile_dir", ""),
                                     profile_name=acc.get("profile_name", ""))
-                t_open = time.time()
-                ev = open_link(url, opts)
-                if ev is not None:
-                    ev.wait(max(0.5, min(6.0, fnum(st.get("amax", 2), 2))))
-                spent = time.time() - t_open
-                n["link"] += 1
                 _pd = profile_dir_for(opts.get("browser", ""),
                                       opts.get("profile_dir"))
+                t_open = time.time()
+                ev = open_link(url, opts)
+                n["link"] += 1
                 self.log(f"seq {loop} {sid} link {url}"
                          + (f" profile {_pd}" if _pd else "")
                          + (f" browser {opts.get('browser')}"
                             if opts.get("browser") else ""))
                 self.q.put(("count", n))
+                if ev is not None:
+                    ev.wait(max(0.5, min(6.0, fnum(st.get("amax", 2), 2))))
+                spent = time.time() - t_open
             elif t == "paste":
                 out, why, rtext = None, "", ""
                 if st.get("source") == "ocr":
