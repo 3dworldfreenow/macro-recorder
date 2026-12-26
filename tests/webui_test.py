@@ -97,18 +97,20 @@ api("/api/cmd", {"cmd": "select_seq", "i": 0})
 
 api("/api/cmd", {"cmd": "start"})
 seen = set()
+ns, curs = set(), set()
 t0 = time.time()
 while time.time() - t0 < 12:
     S = api("/api/state")
     if S["running"]:
         seen.add(S["now"])
+        ns.add(S["vars"].get("n"))
+        curs.add(S["cur"])
         if S["now"] == 2 and not os.path.exists(os.path.join(ROOT, "kp_new_ui_running.png")):
             shot("kp_new_ui_running.png")
     time.sleep(0.2)
 check({0, 1, 2} <= seen, f"running: the current step moves 0→1→2 ({sorted(seen)})")
-check(S["vars"].get("n") in ("1", "2"), f"variables shown live (n={S['vars'].get('n')})")
-S = api("/api/state")
-check(S["cur"] == 1 or not S["running"], "after 2 loops it went to the next sequence")
+check({"1", "2"} <= ns, f"variables shown live (n = {sorted(x for x in ns if x)})")
+check(1 in curs, "after 2 loops it went to the next sequence")
 api("/api/cmd", {"cmd": "stop"})
 time.sleep(2)
 check(not api("/api/state")["running"], "stop")
