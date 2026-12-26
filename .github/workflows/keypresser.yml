@@ -714,6 +714,40 @@ jobs:
           $bmp.Save("$pwd\kp_find_chance_step.png")
           $p | Stop-Process
 
+      - name: Test AI reply step (fake Gemini) + Paste {reply}
+        shell: pwsh
+        run: |
+          Add-Type -AssemblyName System.Drawing
+          Remove-Item texttest_box.txt, fake_gemini_prompt.txt, ai_log.txt -ErrorAction SilentlyContinue
+          $srv = Start-Process python -ArgumentList "tests\fake_gemini.py 8765 $pwd\fake_gemini_prompt.txt" -PassThru -WindowStyle Hidden
+          Get-Process pwsh -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowTitle -eq "TextTest" } | Stop-Process -ErrorAction SilentlyContinue
+          Start-Process pwsh -ArgumentList "-NoProfile -File tests\texttest.ps1" -WorkingDirectory $pwd
+          Start-Sleep 7
+          (New-Object -ComObject WScript.Shell).AppActivate("TextTest") | Out-Null
+          $pos = (Get-Content texttest_pos.txt).Split(' ')
+          $bx = [int](([int]$pos[0] + [int]$pos[2]) / 2) + 40; $by = [int](([int]$pos[1] + [int]$pos[3]) / 2)
+          $ai = @{type="ai"; ai_src="box"; x=$bx; y=$by; aw=420; ah=170; prompt="Reply to this email in at least {min} words.`n`nEmail:`n{text}"; min_words=10; save_as="reply"; model="gemini-flash-latest"; on_yes="Continue"; on_no="Stop"; amin=0.3; amax=0.3}
+          $ps = @{type="paste"; name="type reply"; click_first=$true; cx=[int]$pos[4]; cy=[int]$pos[5]; source="fixed"; text="{reply}"; how="paste"; enter=$false; amin=0.5; amax=0.5}
+          @{loops=1; steps=@($ai, $ps)} | ConvertTo-Json -Depth 8 | Set-Content seq_ai.json -Encoding utf8
+          $a = "--mode sequence --seq-file $pwd\seq_ai.json --start --no-settings --delay 1 --quit-when-done --gemini-base http://127.0.0.1:8765 --gemini-key test-key --log $pwd\ai_log.txt"
+          Start-Process dist\KeyPresser\KeyPresser.exe -ArgumentList $a -PassThru | Wait-Process -Timeout 90 -ErrorAction SilentlyContinue
+          "--- log"; Get-Content ai_log.txt
+          "--- prompt Gemini got"; Get-Content fake_gemini_prompt.txt
+          $box = Get-Content texttest_box.txt -Raw -ErrorAction SilentlyContinue
+          "--- text box: $box"
+          if (-not (Get-Content ai_log.txt | Select-String "ai ok reply")) { throw "AI step failed" }
+          if (-not (Select-String -Path fake_gemini_prompt.txt -Pattern "Score" -Quiet)) { throw "screen text (Score) was not sent to Gemini" }
+          if ($box -notmatch "Thank you for your email about the score") { throw "reply was not pasted" }
+          Get-Process pwsh -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowTitle -eq "TextTest" } | Stop-Process -ErrorAction SilentlyContinue
+          "AI REPLY TEST PASSED"
+          $p = Start-Process dist\KeyPresser\KeyPresser.exe -ArgumentList "--no-settings --seq-file $pwd\seq_ai.json --open-step-editor 0 --dialog-zoom --gemini-key test-key" -PassThru
+          Start-Sleep 8
+          $bmp = New-Object System.Drawing.Bitmap 1024, 768
+          [System.Drawing.Graphics]::FromImage($bmp).CopyFromScreen(0, 0, 0, 0, [System.Drawing.Size]::new(1024, 768))
+          $bmp.Save("$pwd\kp_ai_step.png")
+          $p | Stop-Process
+          $srv | Stop-Process -ErrorAction SilentlyContinue
+
       - name: Test Draw box (drag 300,300 -> 500,420)
         shell: pwsh
         run: |
@@ -1232,6 +1266,7 @@ jobs:
             kp_open_project.png
             kp_variables.png
             kp_find_chance_step.png
+            kp_ai_step.png
             kp_find_chance_run_1.png
             kp_find_chance_run_2.png
             kp_script_view.png

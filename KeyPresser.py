@@ -230,6 +230,125 @@ def span(a, b):
 
 
 
+# ------------------------------------------------------------ AI (Gemini)
+GEMINI = {"key": "", "base": "https://generativelanguage.googleapis.com"}
+AI_DEFAULT_MODEL = "gemini-flash-latest"
+AI_DEFAULT_PROMPT = ("Write a short, friendly reply to this email. Use at least "
+                     "{min} words. Write only the reply text (no subject, no "
+                     "notes).\n\nEmail:\n{text}")
+
+
+def _dpapi(data, protect=True):
+    """Windows: encrypt / decrypt bytes for this Windows user only."""
+    from ctypes import wintypes
+
+    class BLOB(ctypes.Structure):
+        _fields_ = [("cbData", wintypes.DWORD),
+                    ("pbData", ctypes.POINTER(ctypes.c_char))]
+    buf = ctypes.create_string_buffer(data, len(data))
+    src = BLOB(len(data), ctypes.cast(buf, ctypes.POINTER(ctypes.c_char)))
+    out = BLOB()
+    fn = (ctypes.windll.crypt32.CryptProtectData if protect
+          else ctypes.windll.crypt32.CryptUnprotectData)
+    if not fn(ctypes.byref(src), None, None, None, None, 0,
+              ctypes.byref(out)):
+        raise OSError("DPAPI failed")
+    try:
+        return ctypes.string_at(out.pbData, out.cbData)
+    finally:
+        ctypes.windll.kernel32.LocalFree(out.pbData)
+
+
+def key_save(key):
+    import base64
+    if not key:
+        return ""
+    try:
+        return "dpapi:" + base64.b64encode(_dpapi(key.encode())).decode()
+    except Exception:
+        return "plain:" + key
+
+
+def key_load(stored):
+    import base64
+    stored = stored or ""
+    try:
+        if stored.startswith("dpapi:"):
+            return _dpapi(base64.b64decode(stored[6:]), False).decode()
+    except Exception:
+        return ""
+    return stored[6:] if stored.startswith("plain:") else ""
+
+
+def _gemini_http(path, body=None, key=None, timeout=60):
+    import urllib.request
+    import urllib.error
+    key = key or GEMINI["key"]
+    if not key:
+        raise RuntimeError("no Gemini key - tap 🔑 Gemini key in the AI step")
+    req = urllib.request.Request(
+        GEMINI["base"].rstrip("/") + path,
+        data=json.dumps(body).encode() if body is not None else None,
+        headers={"Content-Type": "application/json", "x-goog-api-key": key},
+        method="POST" if body is not None else "GET")
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as r:
+            return json.loads(r.read().decode("utf-8"))
+    except urllib.error.HTTPError as e:
+        try:
+            msg = json.loads(e.read().decode()).get("error", {}).get(
+                "message", "")
+        except Exception:
+            msg = ""
+        raise RuntimeError(f"Gemini error {e.code}: {msg or e.reason}")
+    except urllib.error.URLError as e:
+        raise RuntimeError(f"no connection to Gemini ({e.reason})")
+
+
+def gemini_generate(prompt, model=AI_DEFAULT_MODEL, key=None):
+    model = (model or AI_DEFAULT_MODEL).strip()
+    if model.startswith("models/"):
+        model = model[7:]
+    d = _gemini_http(f"/v1beta/models/{model}:generateContent",
+                     {"contents": [{"role": "user",
+                                    "parts": [{"text": prompt}]}]}, key)
+    cands = d.get("candidates") or []
+    if not cands:
+        why = (d.get("promptFeedback") or {}).get("blockReason", "")
+        raise RuntimeError("Gemini gave no answer" + (f" ({why})" if why
+                                                      else ""))
+    parts = (cands[0].get("content") or {}).get("parts") or []
+    text = "".join(p.get("text", "") for p in parts
+                   if not p.get("thought")).strip()
+    if not text:
+        raise RuntimeError("Gemini gave an empty answer")
+    return text
+
+
+def gemini_models(key=None):
+    d = _gemini_http("/v1beta/models?pageSize=200", None, key, timeout=20)
+    out = []
+    for m in d.get("models", []):
+        if "generateContent" in (m.get("supportedGenerationMethods") or []):
+            out.append(m.get("name", "").replace("models/", ""))
+    return out
+
+
+def ai_reply(text, prompt=AI_DEFAULT_PROMPT, min_words=10,
+             model=AI_DEFAULT_MODEL, key=None):
+    """Ask Gemini; make sure the answer has at least min_words words."""
+    full = (prompt or AI_DEFAULT_PROMPT)
+    full = full.replace("{min}", str(int(min_words)))
+    full = full.replace("{text}", text) if "{text}" in full else \
+        f"{full}\n\n{text}"
+    out = gemini_generate(full, model, key)
+    if len(out.split()) < min_words:
+        out = gemini_generate(full + f"\n\n(Your last answer was too short. "
+                              f"Use at least {int(min_words)} words.)",
+                              model, key)
+    return out
+
+
 # ------------------------------------------------------------ Gmail search
 GMAIL_FOLDERS = {"Spam": "in:spam", "Inbox": "in:inbox",
                  "All mail": "", "Everywhere": "in:anywhere",
@@ -2075,7 +2194,7 @@ class Dialog(tk.Toplevel):
 
 
 STEP_TYPES = ("click", "key", "link", "wait", "read", "paste", "group",
-              "find", "count", "set", "if")
+              "find", "count", "set", "if", "ai")
 
 
 def readable_lines(steps, prefix="", indent=""):
@@ -2307,6 +2426,76 @@ class ScriptDialog(Dialog):
             return
         self.result = (self.what.get(), d)
         self.destroy()
+
+APP_REF = []
+
+
+def ai_source_text(st, variables):
+    """The text the AI step should read: screen box / whole screen / text."""
+    src = st.get("ai_src", "box")
+    if src == "text":
+        t = st.get("ai_text", "")
+        return _PH_RE.sub(lambda m: fmt(variables[m.group(1)])
+                          if m.group(1) in variables else m.group(0), t)
+    if src == "whole":
+        vx, vy, vw, vh = virtual_screen()
+        t = _ocr_text(vx, vy, vw, vh)
+    else:
+        x, y = int(st.get("x", 0)), int(st.get("y", 0))
+        w, h = int(st.get("aw", 600)), int(st.get("ah", 300))
+        t = _ocr_text(int(x - w / 2), int(y - h / 2), w, h)
+    t = (t or "").strip()
+    if not t:
+        raise RuntimeError("no text found on the screen")
+    return t
+
+
+class GeminiKeyDialog(Dialog):
+    def __init__(self, parent):
+        super().__init__(parent, "Gemini key")
+        b = self.body
+        self.k = tk.StringVar(value=GEMINI["key"])
+        self.label(b, "🔑  Your Gemini API key", size=14).pack(anchor="w")
+        self.label(b, "Get one free at aistudio.google.com → Get API key.\n"
+                      "It is saved encrypted on this PC (only your Windows "
+                      "user can read it).", size=10, bold=False, fg="#555"
+                   ).pack(anchor="w", pady=(2, 8))
+        self.e = tk.Entry(b, textvariable=self.k, show="•", width=44,
+                          font=(FONT, sz(13)), **FIELD)
+        self.e.pack(fill="x", ipady=sz(6))
+        r = tk.Frame(b, bg=self.BG)
+        r.pack(fill="x", pady=(6, 0))
+        soft_button(r, "👁 Show", lambda: self.e.config(
+            show="" if self.e.cget("show") else "•"), size=10).pack(
+            side="left")
+
+        def paste():
+            try:
+                self.k.set(self.clipboard_get().strip())
+            except Exception:
+                pass
+        soft_button(r, "📋 Paste", paste, size=10).pack(side="left",
+                                                       padx=4)
+        soft_button(r, "✔ Check key", self.check, size=10).pack(side="left")
+        soft_button(r, "🗑 Remove", lambda: self.k.set(""), size=10).pack(
+            side="right")
+        self.info = self.label(b, "", size=10, bold=False)
+        self.info.pack(anchor="w", pady=(6, 0))
+        self.footer()
+
+    def check(self):
+        self.info.config(text="⏳ checking…", fg="#555")
+        self.update()
+        try:
+            n = len(gemini_models(self.k.get().strip()))
+            self.info.config(text=f"✔ Key works ({n} models)", fg="#059669")
+        except Exception as e:
+            self.info.config(text=f"✖ {e}", fg=RED)
+
+    def ok(self):
+        self.result = self.k.get().strip()
+        self.destroy()
+
 
 class VarEditDialog(Dialog):
     def __init__(self, parent, name="", value="", glob=False, title="Variable"):
@@ -2707,8 +2896,9 @@ class StepDialog(Dialog):
                                         "find": "🎯 Find",
                                         "count": "🔢 Count",
                                         "set": "🧮 Set var",
-                                        "if": "🔀 If var"}[s.get("type",
-                                                                 "click")])
+                                        "if": "🔀 If var",
+                                        "ai": "🤖 AI reply"}[s.get(
+                                            "type", "click")])
         self.c_by = tk.StringVar(value="Reading the number" if s.get("by") == "read"
                                  else "Counting a word")
         self.c_name = tk.StringVar(value=s.get("save_as") or "count")
@@ -2829,7 +3019,8 @@ class StepDialog(Dialog):
         self.label(b, "What should this step do?").pack(anchor="w")
         Choice(b, self.type, ["🖱 Click", "⌨ Key", "🔗 Link", "⏱ Wait",
                               "🔍 Read", "📋 Paste", "🗂 Group", "🎯 Find",
-                              "🔢 Count", "🧮 Set var", "🔀 If var"],
+                              "🔢 Count", "🧮 Set var", "🔀 If var",
+                              "🤖 AI reply"],
                cols=4, size=11).pack(fill="x", pady=(4, 10))
 
         self.area = tk.Frame(b, bg=self.BG)
@@ -3357,6 +3548,97 @@ class StepDialog(Dialog):
                    size=10, bold=False, fg="#666").pack(anchor="w")
         self.a_refresh()
 
+        # --- AI (Gemini) panel
+        ap = self.ai_panel = tk.Frame(self.area, bg=self.BG)
+        isai = s.get("type") == "ai"
+        self.ai_src = tk.StringVar(value={"whole": "Whole screen",
+                                          "text": "Text / variable"}.get(
+            s.get("ai_src"), "Screen box") if isai else "Screen box")
+        self.ai_text = tk.StringVar(value=s.get("ai_text", "{read}")
+                                    if isai else "{read}")
+        self.ai_min = tk.StringVar(value=str(s.get("min_words", 10)
+                                             if isai else 10))
+        self.ai_save = tk.StringVar(value=s.get("save_as", "reply")
+                                    if isai else "reply")
+        self.ai_model = tk.StringVar(value=s.get("model", AI_DEFAULT_MODEL)
+                                     if isai else AI_DEFAULT_MODEL)
+        kb = tk.Frame(ap, bg="#f0fdf4", padx=sz(8), pady=sz(6))
+        kb.pack(fill="x", pady=(0, 8))
+        self.ai_keylbl = self.label(kb, "", size=11)
+        self.ai_keylbl.pack(side="left")
+        soft_button(kb, "🔑 Gemini key", self.ai_set_key, size=11, padx=10,
+                    pady=4).pack(side="right")
+        self._ai_keyshow()
+        self.label(ap, "1) What should the AI read?").pack(anchor="w")
+        Choice(ap, self.ai_src, ["Screen box", "Whole screen",
+                                 "Text / variable"], cols=3, size=11
+               ).pack(fill="x", pady=(2, 4))
+        self.ai_boxrow = tk.Frame(ap, bg=self.BG)
+        self.box_buttons(self.ai_boxrow).pack(fill="x", pady=(2, 2))
+        self.label(self.ai_boxrow, "Draw the box around the mail text. It "
+                   "is read with OCR.", size=10, bold=False, fg="#666"
+                   ).pack(anchor="w")
+        self.ai_txtrow = tk.Frame(ap, bg=self.BG)
+        tk.Entry(self.ai_txtrow, textvariable=self.ai_text,
+                 font=(FONT, sz(13)), **FIELD).pack(fill="x", ipady=sz(5))
+        self.label(self.ai_txtrow, "Example: {read} (text from a Read step) "
+                   "or any text with {variables}.", size=10, bold=False,
+                   fg="#666").pack(anchor="w")
+        self.ai_srcend = tk.Frame(ap, bg=self.BG, height=1)
+        self.ai_srcend.pack(fill="x")
+        self.label(ap, "2) What should it write?  ({text} = what it read)"
+                   ).pack(anchor="w", pady=(8, 0))
+        self.ai_prompt = tk.Text(ap, height=4, width=44, wrap="word",
+                                 font=(FONT, sz(11)), **FIELD)
+        self.ai_prompt.pack(fill="x", pady=(2, 2))
+        self.ai_prompt.insert("1.0", s.get("prompt", AI_DEFAULT_PROMPT)
+                              if isai else AI_DEFAULT_PROMPT)
+        pr_ = tk.Frame(ap, bg=self.BG)
+        pr_.pack(fill="x")
+        for t_, txt_ in (("✉ Reply", AI_DEFAULT_PROMPT),
+                         ("👍 Positive", "Write a warm, positive reply to "
+                          "this email, at least {min} words. Only the reply "
+                          "text.\n\nEmail:\n{text}"),
+                         ("📝 Summary", "Summarize this in at least {min} "
+                          "words. Only the summary.\n\n{text}")):
+            soft_button(pr_, t_, lambda v=txt_: (
+                self.ai_prompt.delete("1.0", "end"),
+                self.ai_prompt.insert("1.0", v)), size=10, padx=6, pady=3
+                        ).pack(side="left", padx=(0, 4))
+        soft_button(pr_, "⌨", lambda: (self.ai_prompt.focus_set(),
+                                       open_touch_keyboard()),
+                    size=11, padx=8, pady=3).pack(side="right")
+        mr = tk.Frame(ap, bg=self.BG)
+        mr.pack(fill="x", pady=(8, 2))
+        self.label(mr, "At least ").pack(side="left")
+        NumField(mr, self.ai_min, step=5, minv=1, maxv=500, width=4
+                 ).pack(side="left")
+        self.label(mr, " words").pack(side="left")
+        sr_ = tk.Frame(ap, bg=self.BG)
+        sr_.pack(fill="x", pady=(4, 2))
+        self.label(sr_, "3) Save the reply as  {").pack(side="left")
+        tk.Entry(sr_, textvariable=self.ai_save, width=10,
+                 font=(FONT, sz(13)), **FIELD).pack(side="left", ipady=sz(4))
+        self.label(sr_, "}").pack(side="left")
+        self.label(ap, "Then a 📋 Paste step with text {reply} types it into "
+                       "the mail. (Saved only while the sequence runs.)",
+                   size=10, bold=False, fg="#666").pack(anchor="w")
+        mo = tk.Frame(ap, bg=self.BG)
+        mo.pack(fill="x", pady=(8, 2))
+        self.label(mo, "Model: ").pack(side="left")
+        tk.Entry(mo, textvariable=self.ai_model, width=22,
+                 font=(FONT, sz(12)), **FIELD).pack(side="left", ipady=sz(4))
+        soft_button(mo, "🔄 Load models", self.ai_pick_model, size=10,
+                    padx=6, pady=3).pack(side="left", padx=(6, 0))
+        soft_button(ap, "▶ Test now (reads the screen, asks Gemini)",
+                    self.ai_test).pack(anchor="w", pady=(8, 2))
+        self.ai_out = tk.Label(ap, text="", bg="#f8fafc", fg="#1e293b",
+                               justify="left", anchor="w",
+                               font=(FONT, sz(11)), wraplength=sz(560),
+                               padx=8, pady=6)
+        self.ai_src.trace_add("write", lambda *a: self._ai_show())
+        self._ai_show()
+
         # --- if variable panel
         ip = self.if_panel = tk.Frame(self.area, bg=self.BG)
         self.i_var = tk.StringVar(value=s.get("var", "") if
@@ -3595,7 +3877,8 @@ class StepDialog(Dialog):
                 "⏱ Wait": "wait", "🔍 Read": "read",
                 "📋 Paste": "paste", "🗂 Group": "group",
                 "🎯 Find": "find", "🔢 Count": "count",
-                "🧮 Set var": "set", "🔀 If var": "if"}[self.type.get()]
+                "🧮 Set var": "set", "🔀 If var": "if",
+                "🤖 AI reply": "ai"}[self.type.get()]
 
     def _show_count(self):
         if not hasattr(self, "c_n_hint"):
@@ -3664,6 +3947,82 @@ class StepDialog(Dialog):
             self.c_test.set(f"{cs['save_as']} = {fmt(value)}"
                             + (f"   ({len(ms)} found, {src})"
                                if cs["by"] == "count" else f"   ({src})"))
+
+    # ----- AI step helpers
+    def _ai_keyshow(self):
+        self.ai_keylbl.config(text="🔑 Gemini key: ✔ saved" if GEMINI["key"]
+                              else "🔑 Gemini key: ✖ not set yet",
+                              fg="#059669" if GEMINI["key"] else RED)
+
+    def ai_set_key(self):
+        r = GeminiKeyDialog(self).run()
+        if r is not None:
+            GEMINI["key"] = r
+            if APP_REF:
+                APP_REF[0]._save_settings()
+            self._ai_keyshow()
+
+    def _ai_show(self):
+        self.ai_boxrow.pack_forget()
+        self.ai_txtrow.pack_forget()
+        v = self.ai_src.get()
+        if v == "Screen box":
+            self.ai_boxrow.pack(fill="x", before=self.ai_srcend)
+        elif v.startswith("Text"):
+            self.ai_txtrow.pack(fill="x", before=self.ai_srcend)
+
+    def ai_pick_model(self):
+        try:
+            names = gemini_models()
+        except Exception as e:
+            messagebox.showerror("Models", str(e), parent=self)
+            return
+        if not names:
+            messagebox.showinfo("Models", "No models found.", parent=self)
+            return
+        names.sort(key=lambda n: (("flash" not in n), n))
+        r_ = ChoicePicker(self, "Gemini model", "Choose a model (flash = "
+                          "fast & cheap):", names, self.ai_model.get()).run()
+        if r_:
+            self.ai_model.set(r_)
+
+    def _ai_step(self):
+        return {"ai_src": {"Whole screen": "whole",
+                           "Text / variable": "text"}.get(self.ai_src.get(),
+                                                          "box"),
+                "ai_text": self.ai_text.get(),
+                "prompt": self.ai_prompt.get("1.0", "end").strip()
+                or AI_DEFAULT_PROMPT,
+                "min_words": max(1, int(fnum(self.ai_min.get(), 10))),
+                "save_as": self.ai_save.get().strip() or "reply",
+                "model": self.ai_model.get().strip() or AI_DEFAULT_MODEL,
+                "x": int(fnum(self.x.get())), "y": int(fnum(self.y.get())),
+                "aw": int(fnum(self.aw.get(), 600)),
+                "ah": int(fnum(self.ah.get(), 300))}
+
+    def ai_test(self):
+        st = self._ai_step()
+        self.ai_out.pack(fill="x", pady=(2, 4))
+        self.ai_out.config(text="⏳ Reading the screen and asking Gemini…",
+                           fg="#555")
+        self.withdraw()
+        self.update()
+        time.sleep(0.4)
+
+        def work():
+            try:
+                text = ai_source_text(st, APP_VARS)
+                rep_ = ai_reply(text, st["prompt"], st["min_words"],
+                                st["model"])
+                msg = (f"✔ Read {len(text.split())} words.\n\n🤖 "
+                       f"{{{st['save_as']}}} = {rep_}\n\n"
+                       f"({len(rep_.split())} words)")
+                col = "#1e293b"
+            except Exception as e:
+                msg, col = f"✖ {e}", RED
+            self.after(0, lambda: (self.deiconify(), self.ai_out.config(
+                text=msg, fg=col)))
+        threading.Thread(target=work, daemon=True).start()
 
     def _show_goto(self, var, frame, qframe, after):
         frame.pack_forget()
@@ -3997,7 +4356,8 @@ class StepDialog(Dialog):
         for p in (self.click_panel, self.key_panel, self.repeat_panel,
                   self.link_panel, self.read_panel, self.paste_panel,
                   self.group_panel, self.find_panel, self.count_panel,
-                  self.set_panel, self.if_panel, self.after_match):
+                  self.set_panel, self.if_panel, self.ai_panel,
+                  self.after_match):
             p.pack_forget()
         k = self.kind()
         if k == "click":
@@ -4027,6 +4387,11 @@ class StepDialog(Dialog):
             self.paste_panel.pack(fill="x")
         elif k == "set":
             self.set_panel.pack(fill="x")
+        elif k == "ai":
+            self.ai_panel.pack(fill="x")
+            self.yes_title.set("✔ If the AI wrote a reply:")
+            self.no_title.set("✖ If it failed (no key, no internet …):")
+            self.after_match.pack(fill="x")
         elif k == "if":
             self.if_panel.pack(fill="x")
             self.yes_title.set("✔ If true:")
@@ -4222,6 +4587,17 @@ class StepDialog(Dialog):
                 return
             st["url"] = url
             st.update(self.browser_opts())
+        if k == "ai":
+            st.update(self._ai_step())
+            if not VAR_RE.match(st["save_as"]):
+                messagebox.showerror("Step", "Save as: a name like reply",
+                                     parent=self)
+                return
+            st.update(on_yes=self.on_yes.get(),
+                      yes_step=max(1, int(fnum(self.yes_step.get(), 1))),
+                      on_no=self.on_no.get(),
+                      no_step=max(1, int(fnum(self.no_step.get(), 1))),
+                      yes_seq=self.yes_seq.get(), no_seq=self.no_seq.get())
         if k == "if":
             nm_ = self.i_var.get().strip()
             if not VAR_RE.match(nm_):
@@ -4234,7 +4610,7 @@ class StepDialog(Dialog):
                       on_no=self.on_no.get(),
                       no_step=max(1, int(fnum(self.no_step.get(), 1))),
                       yes_seq=self.yes_seq.get(), no_seq=self.no_seq.get())
-        if k in ("read", "find", "count", "if"):
+        if k in ("read", "find", "count", "if", "ai"):
             for side, v_ in (("yes", self.yes_proj), ("no", self.no_proj)):
                 if st.get(f"on_{side}") == "Open project":
                     if not v_.get():
@@ -4242,7 +4618,7 @@ class StepDialog(Dialog):
                                              "open", parent=self)
                         return
                     st[f"{side}_project"] = v_.get()
-        if k in ("read", "find", "count", "if"):
+        if k in ("read", "find", "count", "if", "ai"):
             _ops = {"➕ Add": "+", "➖ Subtract": "-", "= Set to": "=",
                     "🧮 Formula": "formula"}
             for side, (vop, vnm, vval) in self.br_set.items():
@@ -4953,6 +5329,12 @@ def describe(st):
         d = f"🔗 {st.get('url')}"
         if st.get("browser"):
             d += f"  ({link_where(st)})"
+    elif t == "ai":
+        src = {"whole": "whole screen", "text": st.get("ai_text", "")}.get(
+            st.get("ai_src"), "screen box")
+        return (f"🤖 AI reply from {src} → {{{st.get('save_as', 'reply')}}}"
+                f" (≥{st.get('min_words', 10)} words) → ✔ "
+                f"{action_text(st, True)} / ✖ {action_text(st, False)}")
     elif t == "if":
         return (f"🔀 If {st.get('var', '?')} {st.get('op', '=')} "
                 f"{st.get('value', '')}  → ✔ {action_text(st, True)} / "
@@ -5050,6 +5432,9 @@ class App:
 
         s = self._load_settings()
         self.mini_compact = bool(s.get("mini_compact", False))
+        if s.get("gemini_key"):
+            GEMINI["key"] = key_load(s.get("gemini_key"))
+        APP_REF[:] = [self]
         self.win_geom = s.get("win_geom", "")
         self.win_zoomed = bool(s.get("win_zoomed", False))
         self._fitted = False
@@ -5113,6 +5498,10 @@ class App:
             root.after(800, self.open_seq_list)
         if args.open_step_editor is not None:
             root.after(800, lambda: self.edit_step(args.open_step_editor))
+        if args.gemini_base:
+            GEMINI["base"] = args.gemini_base
+        if args.gemini_key:
+            GEMINI["key"] = args.gemini_key
         if args.dialog_zoom:
             DIALOG_TEST["zoom"] = True
         if args.dialog_scroll is not None:
@@ -5194,6 +5583,7 @@ class App:
                 "seqs": self._sync_loops(), "cur": self.cur,
                 "hide": self.hide.get(), "ui_size": self.ui_size,
                 "mini_compact": self.mini_compact,
+                "gemini_key": key_save(GEMINI["key"]),
                 "win_geom": self._normal_geom(),
                 "win_zoomed": self._is_zoomed(), "dlg_sizes": DIALOG_SIZES,
                 "pvars": self.pvars, "gvars": self.gvars}
@@ -7272,6 +7662,47 @@ class App:
                 ret, sig, nxt = self._branch(st, ok, ctx, steps, nxt, "Read")
                 if ret:
                     return ret
+            elif t == "ai":
+                self.q.put(("status", f"{label} · 🤖 reading & asking "
+                                      f"Gemini…"))
+                out, err = "", ""
+                try:
+                    if st.get("ai_src", "box") != "text":
+                        self.q.put(("mini_hide", None))
+                        time.sleep(0.3)
+                    try:
+                        text = ai_source_text(st, ctx["vars"])
+                    finally:
+                        if st.get("ai_src", "box") != "text":
+                            self.q.put(("mini_show", None))
+                    self.gate()
+                    out = ai_reply(text, st.get("prompt"),
+                                   int(fnum(st.get("min_words", 10), 10)),
+                                   st.get("model"))
+                except Exception as e:
+                    err = str(e)
+                ok = bool(out)
+                nm_ = st.get("save_as", "reply")
+                if ok:
+                    ctx["vars"][nm_] = out
+                    ctx["raw"][nm_] = out
+                    self.log(f"seq {loop} {sid} ai ok {nm_} "
+                             f"{len(out.split())} words")
+                else:
+                    self.log(f"seq {loop} {sid} ai fail {err}")
+                self.q.put(("live", {"vars": dict(ctx["vars"])}))
+                self.q.put(("read", {
+                    "text": (f"🤖 {out[:120]}" if ok else f"✖ {err}"),
+                    "src": "Gemini", "ok": ok,
+                    "rule": f"AI → {{{nm_}}}", "final": True,
+                    "action": action_text(st, ok)}))
+                self.q.put(("status", f"{label} · "
+                                      + (f"🤖 {{{nm_}}} = {len(out.split())}"
+                                         f" words" if ok else f"✖ {err}")
+                                      + f" → {action_text(st, ok)}"))
+                ret, sig, nxt = self._branch(st, ok, ctx, steps, nxt, "AI")
+                if ret:
+                    return ret
             elif t == "if":
                 nm_ = st.get("var", "")
                 cur_v = ctx["vars"].get(nm_, "")
@@ -7698,6 +8129,8 @@ def main():
     p.add_argument("--open-step-editor", type=int, default=None)
     p.add_argument("--open-gmail", action="store_true")
     p.add_argument("--open-vars", action="store_true")
+    p.add_argument("--gemini-base", default="")
+    p.add_argument("--gemini-key", default="")
     p.add_argument("--dialog-zoom", action="store_true")
     p.add_argument("--dialog-scroll", type=float, default=None)
     p.add_argument("--open-script", default="")
