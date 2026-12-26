@@ -283,6 +283,149 @@ def span(a, b):
 
 
 
+
+# ------------------------------------------------------------ 🌐 new window
+def webui_html():
+    for base in (getattr(sys, "_MEIPASS", ""),
+                 os.path.dirname(os.path.abspath(sys.argv[0])),
+                 os.path.dirname(os.path.abspath(__file__))):
+        f = os.path.join(base, "webui", "main.html")
+        if base and os.path.isfile(f):
+            with open(f, encoding="utf-8") as fh:
+                return fh.read()
+    return None
+
+
+class WebUI:
+    """The new (web-style) main window: a private server on this PC only
+    plus an Edge app window. The engine stays the same."""
+
+    def __init__(self, app):
+        import http.server
+        import secrets as _sec
+        self.app = app
+        self.token = _sec.token_urlsafe(24)
+        self.html = webui_html()
+        self.proc = None
+        self.closed_at = None
+        ui = self
+
+        class H(http.server.BaseHTTPRequestHandler):
+            def log_message(self, *a):
+                pass
+
+            def _ok_host(self):
+                h = (self.headers.get("Host") or "").split(":")[0]
+                return h in ("127.0.0.1", "localhost")
+
+            def _send(self, code, body, ctype="application/json",
+                      extra=None):
+                b = body if isinstance(body, bytes) else body.encode("utf-8")
+                self.send_response(code)
+                self.send_header("Content-Type", ctype)
+                self.send_header("Content-Length", str(len(b)))
+                self.send_header("Cache-Control", "no-store")
+                for k, v in (extra or {}).items():
+                    self.send_header(k, v)
+                self.end_headers()
+                self.wfile.write(b)
+
+            def _authed(self):
+                import hmac as _h
+                t = self.headers.get("X-KP", "")
+                return self._ok_host() and t and _h.compare_digest(t,
+                                                                   ui.token)
+
+            def do_GET(self):
+                if not self._ok_host():
+                    return self._send(403, "{}")
+                path, _, qs = self.path.partition("?")
+                if path == "/":
+                    import hmac as _h
+                    q = dict(x.split("=", 1) for x in qs.split("&")
+                             if "=" in x)
+                    if not _h.compare_digest(q.get("t", ""), ui.token):
+                        return self._send(403, "no", "text/plain")
+                    return self._send(
+                        200, ui.html or "missing webui/main.html",
+                        "text/html; charset=utf-8",
+                        {"Set-Cookie": f"kp={ui.token}; SameSite=Strict; "
+                                       f"Path=/"})
+                if path == "/api/state":
+                    if not self._authed():
+                        return self._send(403, "{}")
+                    ui.app.web_last_poll = time.time()
+                    ui.closed_at = None
+                    return self._send(200, json.dumps(ui.app.wstate))
+                self._send(404, "{}")
+
+            def do_POST(self):
+                path, _, qs = self.path.partition("?")
+                if path == "/api/closed":
+                    import hmac as _h
+                    if self._ok_host() and _h.compare_digest(
+                            qs.replace("t=", "", 1), ui.token):
+                        ui.closed_at = time.time()
+                    return self._send(200, "{}")
+                if not self._authed():
+                    return self._send(403, "{}")
+                n = int(self.headers.get("Content-Length") or 0)
+                try:
+                    c = json.loads(self.rfile.read(n) or b"{}")
+                except ValueError:
+                    return self._send(400, "{}")
+                box = queue.Queue()
+                ui.app.root.after(0, lambda: box.put(ui.app.web_exec(c)))
+                try:
+                    ok, msg = box.get(timeout=5)
+                except queue.Empty:
+                    ok, msg = True, ""
+                self._send(200, json.dumps({"ok": ok, "msg": msg}))
+
+        self.httpd = http.server.ThreadingHTTPServer(("127.0.0.1", 0), H)
+        self.port = self.httpd.server_address[1]
+        threading.Thread(target=self.httpd.serve_forever, daemon=True).start()
+        self.url = f"http://127.0.0.1:{self.port}/?t={self.token}"
+
+    def open_window(self):
+        """Edge (or Chrome) 'app' window - no address bar. True if opened."""
+        exe = browser_exe("Edge") or browser_exe("Chrome")
+        if not exe:
+            return False
+        prof = os.path.join(os.environ.get("LOCALAPPDATA") or
+                            os.path.expanduser("~"), "KeyPresser", "window")
+        try:
+            os.makedirs(prof, exist_ok=True)
+        except OSError:
+            pass
+        g = self.app.web_geom or "1180x820"
+        m = re.match(r"(\d+)x(\d+)", g)
+        w, h = (m.group(1), m.group(2)) if m else ("1180", "820")
+        args = [exe, f"--app={self.url}", f"--window-size={w},{h}",
+                f"--user-data-dir={prof}", "--no-first-run",
+                "--no-default-browser-check", "--disable-features=Translate",
+                "--disable-sync"]
+        try:
+            self.proc = subprocess.Popen(args, close_fds=True)
+        except Exception:
+            return False
+        return True
+
+    def window_alive(self):
+        if self.proc is None:
+            return False
+        if self.proc.poll() is None:
+            return True
+        # Edge may hand the window to another process: trust the page
+        return self.closed_at is None and \
+            time.time() - self.app.web_last_poll < 4
+
+    def close_window(self):
+        try:
+            if self.proc and self.proc.poll() is None:
+                self.proc.terminate()
+        except Exception:
+            pass
 # ------------------------------------------------------------ ☁ remote server
 APP_VERSION = "2.0"
 REMOTE = {"url": "", "token": "", "on": False, "keys": False}
@@ -5889,6 +6032,8 @@ class App:
         self.kbc = keyboard.Controller()
         self.msc = mouse.Controller()
         self.rjump, self.rset = None, []
+        self.webui, self.web_on, self.web_opened = None, False, 0
+        self.web_last_poll, self.wstate = 0, {}
         self.t_started = time.time()
         self.rsnap = {}
         self.remote = None
@@ -5899,6 +6044,9 @@ class App:
 
         s = self._load_settings()
         self.mini_compact = bool(s.get("mini_compact", False))
+        if not hasattr(self, "ui_mode"):
+            self.ui_mode = s.get("ui", "web")
+            self.web_geom = s.get("web_geom", "")
         if s.get("gemini_key"):
             GEMINI["key"] = key_load(s.get("gemini_key"))
         if isinstance(s.get("remote"), dict) and not getattr(
@@ -5977,6 +6125,12 @@ class App:
                           on=True, keys=bool(args.remote_allow_keys))
         self.remote = RemoteClient(self)
         root.after(300, self._remote_tick)
+        root.after(250, self._web_tick)
+        want_web = args.webui or (self.ui_mode == "web" and not
+                                  args.no_settings and not args.classic
+                                  and not os.environ.get("KP_CLASSIC"))
+        if want_web:
+            root.after(400, lambda: self.open_web(quiet=True))
         if args.gemini_base:
             GEMINI["base"] = args.gemini_base
         if args.gemini_key:
@@ -6062,6 +6216,8 @@ class App:
                 "seqs": self._sync_loops(), "cur": self.cur,
                 "hide": self.hide.get(), "ui_size": self.ui_size,
                 "mini_compact": self.mini_compact,
+                "ui": getattr(self, "ui_mode", "web"),
+                "web_geom": getattr(self, "web_geom", ""),
                 "gemini_key": key_save(GEMINI["key"]),
                 "remote": {"url": REMOTE["url"],
                            "token": key_save(REMOTE["token"]),
@@ -6114,6 +6270,218 @@ class App:
         self._rebuild(s, tab)
         self._save_settings()
         self.status.set(f"Opened project \u201c{name}\u201d")
+
+    # ---------------------------------------------------------- 🌐 new window
+    def _wsnapshot(self):
+        run = self.running()
+        lv = self.live if (self.live and run) else {}
+        cd = lv.get("cd")
+        cdo = None
+        if run and cd:
+            try:
+                left = max(0.0, cd[0] - self.vnow())
+                cdo = {"left": left, "total": float(cd[1]), "what": cd[2]}
+            except Exception:
+                cdo = None
+        rd = lv.get("read") or {}
+        q = self.seqs[self.cur] if self.seqs else {"steps": []}
+        steps = []
+        for st in q.get("steps", []):
+            a_, b_ = fnum(st.get("amin", 0)), fnum(st.get("amax", 0))
+            try:
+                d_ = describe(st)
+            except Exception:
+                d_ = st.get("type", "?")
+            ch = fnum(st.get("chance", 100), 100)
+            steps.append({"name": st.get("name", ""), "desc": d_,
+                          "wait": (f"{fmt(a_)}-{fmt(b_)} s" if a_ != b_ else
+                                   f"{fmt(a_)} s") if (a_ or b_) else "",
+                          "once": st.get("run") == "once",
+                          "chance": fmt(ch) if ch < 100 else ""})
+        if time.time() - getattr(self, "_plist_t", 0) > 5:
+            self._plist, self._plist_t = list_projects(), time.time()
+        projs = list(self._plist)
+        if self.project not in projs:
+            projs.append(self.project)
+        vs = lv.get("vars") if run else None
+        if vs is None:
+            vs = dict(APP_VARS)
+        r = self.remote
+        self._wrev = getattr(self, "_wrev", 0) + (1 if getattr(
+            self, "_hl_last", None) != getattr(self, "_hl", None) else 0)
+        self._hl_last = getattr(self, "_hl", None)
+        return {"project": self.project, "projects": projs,
+                "seqs": [{"name": x["name"], "n": len(x["steps"])}
+                         for x in self.seqs],
+                "cur": self.cur, "steps": steps,
+                "loops": str(q.get("loops", "0")),
+                "then": q.get("then", "stop") or "stop",
+                "then_seq": q.get("then_seq", ""),
+                "then_project": q.get("then_project", ""),
+                "delay": self.delay.get() if hasattr(self, "delay") else "3",
+                "running": run, "paused": run and self.pause.is_set(),
+                "now": getattr(self, "_hl", -1) if run else -1,
+                "rev": self._wrev, "status": self.status.get(),
+                "counts": self.count_var.get() if hasattr(
+                    self, "count_var") else "",
+                "live": {"step": lv.get("step", ""), "desc": lv.get("desc", ""),
+                         "cd": cdo, "read": {"text": str(rd.get("text", ""))[:240],
+                                             "ok": bool(rd.get("ok")),
+                                             "action": rd.get("action", "")}
+                         if rd else None},
+                "vars": {k: (v[:120] if isinstance(v, str) else fmt(v))
+                         for k, v in list(vs.items())[:40]},
+                "remote": {"on": REMOTE["on"],
+                           "connected": bool(r and r.connected),
+                           "live": bool(r and r.live)}}
+
+    def _web_tick(self):
+        try:
+            self.wstate = self._wsnapshot()
+        except Exception as e:
+            self.wstate = dict(getattr(self, "wstate", {}) or {},
+                               status=f"✖ {e}")
+        w = self.webui
+        if w and self.web_on and w.proc is not None:
+            if not w.window_alive() and time.time() - self.web_opened > 8:
+                if w.closed_at and time.time() - w.closed_at < 2.5:
+                    pass                     # maybe a reload - wait a bit
+                elif self.root.state() == "withdrawn":
+                    self.close()             # the window was closed
+                    return
+        self.root.after(200, self._web_tick)
+
+    def _select(self, i):
+        if 0 <= i < len(self.steps):
+            self.stree.selection_set(str(i))
+
+    def web_exec(self, c):
+        """A button in the new window (runs on the main thread)."""
+        n = c.get("cmd")
+        run = self.running()
+        later = lambda fn: (self.root.after(10, fn), (True, ""))[1]
+        busy = (False, "Stop first")
+        i = int(fnum(c.get("i", -1), -1))
+        if n in ("start", "stop", "pause"):
+            if n == "start" and not run:
+                self.start()
+            elif n == "stop" and run:
+                self.stop.set()
+            elif n == "pause" and run:
+                self.toggle_pause()
+            return True, ""
+        if n == "select_seq":
+            if run:
+                return busy
+            if 0 <= i < len(self.seqs) and i != self.cur:
+                self.switch_seq(i)
+            return True, ""
+        if n == "switch_project":
+            if run:
+                return busy
+            self.switch_project(str(c.get("name", "")),
+                                force=self.args.no_settings)
+            return True, ""
+        if n in ("add_step", "edit_step", "copy_step", "test_step"):
+            if run:
+                return busy
+            if n == "add_step":
+                a_ = int(fnum(c.get("after", -1), -1))
+                if a_ >= 0:
+                    self._select(a_)
+                else:
+                    self.stree.selection_remove(self.stree.selection())
+                return later(self.add_step)
+            self._select(i)
+            return later({"edit_step": lambda: self.edit_step(i),
+                          "copy_step": self.copy_step,
+                          "test_step": self.test_step}[n])
+        if n == "delete_step":
+            if run:
+                return busy
+            if 0 <= i < len(self.steps):
+                del self.steps[i]
+                self._refresh_steps(select=min(i, len(self.steps) - 1))
+                self._save_settings()
+                return True, f"Step {i + 1} deleted"
+            return False, ""
+        if n == "move_step":
+            if run:
+                return busy
+            a_, b_ = int(fnum(c.get("from"), -1)), int(fnum(c.get("to"), -1))
+            if 0 <= a_ < len(self.steps) and 0 <= b_ < len(self.steps):
+                st = self.steps.pop(a_)
+                self.steps.insert(b_, st)
+                self._refresh_steps(select=b_)
+                self._save_settings()
+                return True, f"Moved to step {b_ + 1}"
+            return False, ""
+        if n == "set_loops":
+            self.loops.set(str(max(0, int(fnum(c.get("value"), 0)))))
+            self._sync_loops()
+            self._save_settings()
+            return True, ""
+        if n == "set_delay":
+            self.delay.set(str(max(0, int(fnum(c.get("value"), 3)))))
+            self._save_settings()
+            return True, ""
+        if n == "set_then":
+            t = c.get("then", "stop")
+            if "then_seq" in c:
+                self.then_seq.set(str(c["then_seq"]))
+            if "then_project" in c:
+                self.then_proj.set(str(c["then_project"]))
+            if t == "goto" and not self.then_seq.get() and self.seqs:
+                self.then_seq.set(self.seqs[0]["name"])
+            self.then_var.set({"next": "Next sequence",
+                               "goto": "Go to sequence",
+                               "project": "Open project"}.get(t, "Stop"))
+            self._save_settings()
+            return True, ""
+        dialogs = {"projects": self.open_projects, "vars": self.open_vars,
+                   "script": self.open_script, "connect": self.open_connect,
+                   "new_seq": self.new_seq, "seq_list": self.open_seq_list,
+                   "record": self.start_recording}
+        if n in dialogs:
+            if run and n != "connect":
+                return busy
+            return later(dialogs[n])
+        if n == "keyboard":
+            open_touch_keyboard()
+            return True, ""
+        if n == "classic":
+            self.root.deiconify()
+            self.root.lift()
+            return True, "Classic window opened"
+        return False, "unknown"
+
+    def open_web(self, quiet=False):
+        if self.webui is None:
+            self.webui = WebUI(self)
+            self.log(f"webui {self.webui.url}")
+        if not self.webui.html:
+            if not quiet:
+                self.status.set("✖ new window files are missing")
+            return False
+        if not self.webui.open_window():
+            if not quiet:
+                messagebox.showinfo("New window", "Microsoft Edge or Chrome "
+                                    "is needed for the new window.",
+                                    parent=self.root)
+            return False
+        self.web_on, self.web_opened = True, time.time()
+        self.ui_mode = "web"
+        self.root.withdraw()
+        self._save_settings()
+        return True
+
+    def use_classic(self):
+        self.ui_mode = "classic"
+        self.web_on = False
+        if self.webui:
+            self.webui.close_window()
+        self.root.deiconify()
+        self._save_settings()
 
     # ---------------------------------------------------------- ☁ remote
     def open_connect(self):
@@ -6469,6 +6837,9 @@ class App:
                                    abg="#6366f1", size=12, padx=12, pady=7)
         self.proj_btn.pack(side="left")
         keyboard_button(topbar).pack(side="right")
+        big_button(topbar, "🌐 New look", self.open_web, bg="#db2777",
+                   abg="#ec4899", size=11, padx=9, pady=6
+                   ).pack(side="right", padx=(0, 6))
         self.cloud_btn = big_button(topbar, "☁", self.open_connect,
                                     bg="#4338ca", abg="#6366f1", size=12,
                                     padx=9, pady=6)
@@ -8677,6 +9048,7 @@ class App:
                     if self.mini:
                         self.mini_status.config(text=val)
                 elif msg == "highlight":
+                    self._hl = val
                     if str(val) in self.stree.get_children():
                         self.stree.selection_set(str(val))
                         self.stree.see(str(val))
@@ -8743,6 +9115,11 @@ class App:
 
     def close(self):
         self.stop.set()
+        try:
+            if self.webui:
+                self.webui.close_window()
+        except Exception:
+            pass
         if self.args.log_geometry:
             self.log(f"geom_end {self.root.geometry()}")
             if self.logfile:
@@ -8796,6 +9173,8 @@ def main():
     p.add_argument("--open-vars", action="store_true")
     p.add_argument("--gemini-base", default="")
     p.add_argument("--remote-url", default="")
+    p.add_argument("--webui", action="store_true")
+    p.add_argument("--classic", action="store_true")
     p.add_argument("--remote-token", default="")
     p.add_argument("--remote-allow-keys", action="store_true")
     p.add_argument("--gemini-key", default="")

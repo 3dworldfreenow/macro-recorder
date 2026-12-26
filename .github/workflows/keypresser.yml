@@ -2,7 +2,7 @@ name: Build KeyPresser
 
 on:
   push:
-    paths: ["KeyPresser.py", "tests/**", ".github/workflows/keypresser.yml"]
+    paths: ["KeyPresser.py", "tests/**", "webui/**", "server/**", ".github/workflows/keypresser.yml"]
   workflow_dispatch:
 
 permissions:
@@ -11,6 +11,8 @@ permissions:
 jobs:
   build:
     runs-on: windows-latest
+    env:
+      KP_CLASSIC: "1"
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -22,8 +24,8 @@ jobs:
           python -c "import comtypes.client; comtypes.client.GetModule('UIAutomationCore.dll'); from comtypes.gen import UIAutomationClient; print('UIA ok')"
       - name: Build (folder + single exe)
         run: |
-          python -m PyInstaller --noconfirm --onedir --windowed --noupx --collect-submodules comtypes --collect-submodules winrt --hidden-import comtypes.gen.UIAutomationClient --name KeyPresser KeyPresser.py
-          python -m PyInstaller --noconfirm --onefile --windowed --noupx --collect-submodules comtypes --collect-submodules winrt --hidden-import comtypes.gen.UIAutomationClient --name KeyPresser --distpath dist1 KeyPresser.py
+          python -m PyInstaller --noconfirm --onedir --windowed --noupx --collect-submodules comtypes --collect-submodules winrt --hidden-import comtypes.gen.UIAutomationClient --add-data "webui/main.html;webui" --name KeyPresser KeyPresser.py
+          python -m PyInstaller --noconfirm --onefile --windowed --noupx --collect-submodules comtypes --collect-submodules winrt --hidden-import comtypes.gen.UIAutomationClient --add-data "webui/main.html;webui" --name KeyPresser --distpath dist1 KeyPresser.py
       - name: Zip
         shell: pwsh
         run: Compress-Archive -Path dist\KeyPresser -DestinationPath KeyPresser.zip -Force
@@ -783,6 +785,14 @@ jobs:
           python tests\remote_test.py
           if ($LASTEXITCODE -ne 0) { throw "remote test failed" }
 
+      - name: Test the new window (web UI)
+        shell: pwsh
+        run: |
+          $env:PYTHONIOENCODING = "utf-8"
+          Get-Process msedge -ErrorAction SilentlyContinue | Stop-Process -Force
+          python tests\webui_test.py
+          if ($LASTEXITCODE -ne 0) { throw "new window test failed" }
+
       - name: Test Draw box (drag 300,300 -> 500,420)
         shell: pwsh
         run: |
@@ -1346,6 +1356,8 @@ jobs:
             kp_find_chance_step.png
             kp_ai_step.png
             kp_link_maximized.png
+            kp_new_ui.png
+            kp_new_ui_running.png
             kp_server_home.png
             kp_server_pc.png
             server/server.py

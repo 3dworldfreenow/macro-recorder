@@ -1,0 +1,298 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>KeyPresser</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%234f46e5'/%3E%3Ctext x='32' y='44' font-size='34' text-anchor='middle' fill='white' font-family='Segoe UI'%3E%E2%8C%A8%3C/text%3E%3C/svg%3E">
+<style>
+:root{--bg:#f4f6fd;--card:#fff;--ink:#1e293b;--mute:#64748b;--line:#e6eaf7;
+--pri:#4f46e5;--pri2:#6366f1;--vio:#7c3aed;--ok:#059669;--bad:#e11d48;--warn:#f59e0b;
+--soft:#eef2ff;--soft2:#e0e7ff;--sh:0 1px 2px #0f172a0d,0 4px 16px #0f172a0f;--r:16px}
+@media (prefers-color-scheme:dark){:root{--bg:#0b1020;--card:#151b2e;--ink:#e2e8f0;
+--mute:#94a3b8;--line:#232b45;--soft:#1e2640;--soft2:#27315a;--sh:0 1px 2px #0006,0 6px 20px #0005}}
+body.dark{--bg:#0b1020;--card:#151b2e;--ink:#e2e8f0;--mute:#94a3b8;--line:#232b45;
+--soft:#1e2640;--soft2:#27315a;--sh:0 1px 2px #0006,0 6px 20px #0005}
+body.light{--bg:#f4f6fd;--card:#fff;--ink:#1e293b;--mute:#64748b;--line:#e6eaf7;
+--soft:#eef2ff;--soft2:#e0e7ff;--sh:0 1px 2px #0f172a0d,0 4px 16px #0f172a0f}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html,body{height:100%}
+body{margin:0;font:15px/1.4 "Segoe UI Variable","Segoe UI",system-ui,sans-serif;
+background:var(--bg);color:var(--ink);overflow:hidden;user-select:none}
+button{font:inherit;border:0;border-radius:12px;padding:9px 14px;cursor:pointer;
+background:var(--soft);color:var(--pri);font-weight:600;transition:transform .12s,
+background .2s,box-shadow .2s,opacity .2s}
+button:hover{background:var(--soft2)}button:active{transform:scale(.96)}
+button:disabled{opacity:.45;cursor:default;transform:none}
+.app{display:grid;grid-template-rows:auto 1fr auto;height:100vh}
+header{background:linear-gradient(100deg,#312e81,#4338ca 55%,#6d28d9);color:#fff;
+padding:10px 16px;display:flex;align-items:center;gap:10px;position:relative}
+header:after{content:"";position:absolute;left:0;right:0;bottom:-4px;height:4px;
+background:linear-gradient(90deg,#4f46e5,#7c3aed,#db2777,#f97316)}
+header .logo{font-weight:800;font-size:18px;letter-spacing:.2px;margin-right:4px}
+.hbtn{background:#ffffff1f;color:#fff;padding:8px 12px}
+.hbtn:hover{background:#ffffff33}.grow{flex:1}
+.pill{display:inline-flex;align-items:center;gap:6px;background:#ffffff1f;border-radius:999px;
+padding:6px 12px;font-weight:600}
+select.hsel{appearance:none;background:#ffffff1f url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8'%3E%3Cpath d='M1 1l5 5 5-5' stroke='white' stroke-width='2' fill='none'/%3E%3C/svg%3E") no-repeat right 12px center;
+color:#fff;border:0;border-radius:12px;padding:8px 34px 8px 12px;font:600 15px "Segoe UI";cursor:pointer}
+select.hsel option{color:#1e293b}
+.cloud.on{background:#059669}.cloud.live{background:#e11d48;animation:pulse 1.4s infinite}
+@keyframes pulse{50%{box-shadow:0 0 0 6px #e11d4840}}
+main{display:grid;grid-template-columns:minmax(0,1fr) 340px;gap:16px;padding:18px 16px 12px;
+min-height:0}
+@media(max-width:900px){main{grid-template-columns:1fr}aside{display:none}}
+.card{background:var(--card);border-radius:var(--r);box-shadow:var(--sh)}
+.seqbar{display:flex;gap:8px;align-items:center;padding:10px;overflow-x:auto;scrollbar-width:none}
+.seqtab{white-space:nowrap;background:transparent;color:var(--mute);border:2px solid transparent}
+.seqtab.cur{background:var(--pri);color:#fff;box-shadow:0 4px 14px #4f46e555}
+.seqtab .n{opacity:.7;font-weight:500;margin-left:4px}
+.list{display:flex;flex-direction:column;min-height:0}
+.steps{flex:1;overflow-y:auto;padding:6px 10px 10px;scroll-behavior:smooth;
+overscroll-behavior:contain}
+.steps::-webkit-scrollbar{width:10px}.steps::-webkit-scrollbar-thumb{background:var(--soft2);
+border-radius:10px;border:3px solid var(--card)}
+.step{display:grid;grid-template-columns:30px 34px minmax(0,1fr) auto;gap:10px;
+align-items:center;padding:10px 12px;margin:6px 0;border-radius:14px;background:var(--card);
+border:2px solid var(--line);transition:border-color .2s,background .2s,transform .2s,
+box-shadow .2s;animation:in .25s ease both;position:relative}
+@keyframes in{from{opacity:0;transform:translateY(6px)}}
+.step:hover{border-color:var(--soft2)}
+.step.sel{border-color:var(--pri);background:var(--soft)}
+.step.now{border-color:var(--ok);box-shadow:0 0 0 4px #05966922}
+.step.now:before{content:"";position:absolute;left:-2px;top:10px;bottom:10px;width:5px;
+border-radius:4px;background:var(--ok)}
+.step.drag{opacity:.95;box-shadow:0 14px 40px #0f172a40;transform:scale(1.02);z-index:5;
+pointer-events:none;position:relative}
+.step.gap{border-style:dashed;background:transparent}
+.handle{cursor:grab;color:var(--mute);font-size:20px;text-align:center;touch-action:none;
+padding:6px 0}
+.num{width:30px;height:30px;border-radius:10px;background:var(--soft);color:var(--pri);
+display:grid;place-items:center;font-weight:700;font-size:13px}
+.desc{min-width:0}.desc b{display:block;font-size:14px}
+.desc .t{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:var(--ink)}
+.desc .m{color:var(--mute);font-size:12.5px;margin-top:2px}
+.tag{display:inline-block;padding:1px 8px;border-radius:999px;background:var(--soft);
+color:var(--pri);font-size:11.5px;font-weight:600;margin-left:6px}
+.tag.once{background:#fef3c7;color:#92400e}
+.acts{display:flex;gap:4px;opacity:0;transition:opacity .2s}
+.step:hover .acts,.step.sel .acts{opacity:1}
+.acts button{padding:7px 9px;border-radius:10px;font-size:14px}
+.toolbar{display:flex;gap:8px;padding:10px;border-top:1px solid var(--line);flex-wrap:wrap}
+.btn-add{background:var(--ok);color:#fff}.btn-add:hover{background:#047857}
+.btn-rec{background:#fee2e2;color:var(--bad)}
+body.dark .btn-rec{background:#3b0d1a}@media (prefers-color-scheme:dark){body:not(.light) .btn-rec{background:#3b0d1a}}
+.empty{padding:40px;text-align:center;color:var(--mute)}
+aside{display:flex;flex-direction:column;gap:14px;min-height:0;overflow-y:auto;padding-bottom:4px}
+.sect{padding:14px}.sect h4{margin:0 0 10px;font-size:13px;text-transform:uppercase;
+letter-spacing:.6px;color:var(--mute)}
+.row{display:flex;align-items:center;gap:8px;margin:8px 0}
+.stepper{display:inline-flex;align-items:center;background:var(--soft);border-radius:12px}
+.stepper button{background:transparent;padding:7px 12px}
+.stepper input{width:58px;border:0;background:transparent;text-align:center;font:700 15px
+"Segoe UI";color:var(--ink)}
+.chips{display:flex;flex-wrap:wrap;gap:6px}.chip{padding:7px 11px;border-radius:999px;
+background:var(--soft);color:var(--ink);font-weight:600;font-size:13.5px}
+.chip.on{background:var(--pri);color:#fff}
+select.sel{background:var(--soft);color:var(--ink);border:0;border-radius:12px;padding:8px;
+font:600 14px "Segoe UI";width:100%}
+.livebox .st{font-weight:700;font-size:15px}.livebox .sub{color:var(--mute);font-size:13px}
+.prog{height:8px;background:var(--soft);border-radius:8px;overflow:hidden;margin-top:8px}
+.prog i{display:block;height:100%;width:0;background:linear-gradient(90deg,#4f46e5,#7c3aed);
+border-radius:8px;transition:width .3s linear}
+.read{margin-top:8px;padding:8px 10px;border-radius:10px;background:var(--soft);font-size:13px;
+word-break:break-word}.read.ok{border-left:4px solid var(--ok)}.read.no{border-left:4px solid var(--bad)}
+.vars{display:grid;grid-template-columns:auto 1fr;gap:4px 10px;font-size:13.5px}
+.vars b{color:var(--pri)}.vars span{word-break:break-word}
+footer{display:flex;align-items:center;gap:12px;padding:12px 16px;background:var(--card);
+box-shadow:0 -4px 20px #0f172a10}
+.big{padding:14px 26px;font-size:17px;border-radius:14px;color:#fff;min-width:170px}
+.go{background:var(--ok);box-shadow:0 6px 18px #05966944}.go:hover{background:#047857}
+.stop{background:var(--bad);box-shadow:0 6px 18px #e11d4844}.stop:hover{background:#be123c}
+.pause{background:var(--warn);color:#fff}
+.status{flex:1;min-width:0}.status .a{font-weight:700;white-space:nowrap;overflow:hidden;
+text-overflow:ellipsis}.status .b{color:var(--mute);font-size:13px}
+.dot{width:10px;height:10px;border-radius:50%;display:inline-block;margin-right:6px;
+background:#94a3b8}.dot.run{background:var(--ok);animation:pulse2 1.2s infinite}
+.dot.pau{background:var(--warn)}
+@keyframes pulse2{50%{box-shadow:0 0 0 5px #05966933}}
+.toast{position:fixed;left:50%;bottom:90px;transform:translateX(-50%) translateY(20px);
+background:#0f172a;color:#fff;padding:10px 16px;border-radius:12px;opacity:0;
+transition:all .3s;pointer-events:none;z-index:99}
+.toast.show{opacity:1;transform:translateX(-50%)}
+.menu{position:fixed;background:var(--card);border-radius:14px;box-shadow:0 12px 40px #0f172a30;
+padding:6px;z-index:50;min-width:200px;animation:in .15s ease}
+.menu button{display:block;width:100%;text-align:left;background:transparent;color:var(--ink);
+font-weight:500}.menu button:hover{background:var(--soft)}
+.ghost{background:transparent;color:var(--mute)}
+</style></head>
+<body>
+<div class="app">
+<header>
+  <span class="logo">⌨ KeyPresser</span>
+  <select class="hsel" id="proj" title="Project"></select>
+  <button class="hbtn" onclick="cmd('projects')" title="Projects">📁</button>
+  <span class="grow"></span>
+  <button class="hbtn" onclick="cmd('vars')">🏷 Vars</button>
+  <button class="hbtn" onclick="cmd('script')" title="Steps as text">📝</button>
+  <button class="hbtn cloud" id="cloud" onclick="cmd('connect')">☁</button>
+  <button class="hbtn" onclick="theme()" title="Light / dark">◐</button>
+  <button class="hbtn" onclick="menu(event,[['🗔 Classic window','classic'],['⌨ Touch keyboard','keyboard']])">⋯</button>
+</header>
+<main>
+  <section class="card list">
+    <div class="seqbar" id="seqbar"></div>
+    <div class="steps" id="steps"></div>
+    <div class="toolbar">
+      <button class="btn-add" onclick="cmd('add_step',{after:selIdx()})">＋ Add step</button>
+      <button class="btn-rec" onclick="cmd('record')">⏺ Record</button>
+      <span class="grow"></span>
+      <button class="ghost" onclick="cmd('seq_list')">Sequences…</button>
+      <button class="ghost" onclick="cmd('new_seq')">＋ New sequence</button>
+    </div>
+  </section>
+  <aside>
+    <div class="card sect livebox"><h4>Now</h4>
+      <div class="st" id="lv_st">Ready</div><div class="sub" id="lv_sub"></div>
+      <div class="prog"><i id="lv_prog"></i></div>
+      <div class="read" id="lv_read" style="display:none"></div></div>
+    <div class="card sect"><h4>This sequence</h4>
+      <div class="row">Repeat <span class="stepper"><button onclick="loops(-1)">−</button>
+        <input id="loops" inputmode="numeric" onchange="setLoops(this.value)"><button onclick="loops(1)">＋</button></span>
+        <span class="sub" style="color:var(--mute)">times · 0 = forever</span></div>
+      <div style="margin-top:10px;color:var(--mute);font-size:13px">When finished</div>
+      <div class="chips" id="then" style="margin-top:6px"></div>
+      <div id="then_extra" style="margin-top:8px"></div>
+      <div class="row" style="margin-top:12px">Start after <span class="stepper">
+        <button onclick="delay(-1)">−</button><input id="delay" inputmode="numeric"
+        onchange="setDelay(this.value)"><button onclick="delay(1)">＋</button></span> sec</div>
+    </div>
+    <div class="card sect"><h4>Variables</h4><div class="vars" id="vars"></div></div>
+  </aside>
+</main>
+<footer>
+  <button class="big go" id="startbtn" onclick="startStop()">▶ Start</button>
+  <button class="big pause" id="pausebtn" onclick="cmd('pause')" style="display:none;min-width:130px">⏸ Pause</button>
+  <div class="status"><div class="a"><span class="dot" id="dot"></span><span id="st_a">Ready</span></div>
+    <div class="b" id="st_b"></div></div>
+</footer>
+</div>
+<div class="toast" id="toast"></div>
+<script>
+const TOKEN=document.cookie.replace(/(?:(?:^|.*;\s*)kp\s*=\s*([^;]*).*$)|^.*$/,"$1");
+let S=null, sel=0, sig='', dragging=null;
+function $(i){return document.getElementById(i)}
+function esc(t){return String(t??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]))}
+async function cmd(c,a){
+  try{const r=await fetch('/api/cmd',{method:'POST',headers:{'Content-Type':'application/json','X-KP':TOKEN},
+    body:JSON.stringify(Object.assign({cmd:c},a||{}))}); const d=await r.json();
+    if(d.msg)toast(d.msg); setTimeout(poll,60); return d}catch(e){toast('KeyPresser is not answering')}
+}
+function toast(t){const e=$('toast');e.textContent=t;e.classList.add('show');clearTimeout(e._t);
+  e._t=setTimeout(()=>e.classList.remove('show'),1800)}
+function selIdx(){return S&&S.steps.length?Math.min(sel,S.steps.length-1):-1}
+function theme(){const b=document.body; const d=b.classList.contains('dark')||(!b.classList.contains('light')&&matchMedia('(prefers-color-scheme:dark)').matches);
+  b.classList.toggle('dark',!d);b.classList.toggle('light',d);localStorage.kpTheme=d?'light':'dark'}
+try{if(localStorage.kpTheme)document.body.classList.add(localStorage.kpTheme)}catch(e){}
+function menu(ev,items){closeMenu();const m=document.createElement('div');m.className='menu';m.id='menu';
+  for(const [t,c,a] of items){const b=document.createElement('button');b.textContent=t;
+    b.onclick=()=>{closeMenu();cmd(c,a)};m.appendChild(b)}
+  document.body.appendChild(m);const r=ev.target.getBoundingClientRect();
+  m.style.top=Math.min(r.bottom+6,innerHeight-m.offsetHeight-8)+'px';
+  m.style.left=Math.max(8,Math.min(r.left,innerWidth-m.offsetWidth-8))+'px';
+  setTimeout(()=>document.addEventListener('click',closeMenu,{once:true}),0)}
+function closeMenu(){const m=$('menu');if(m)m.remove()}
+function startStop(){cmd(S&&S.running?'stop':'start')}
+function loops(d){const v=Math.max(0,(+$('loops').value||0)+d);$('loops').value=v;setLoops(v)}
+function setLoops(v){cmd('set_loops',{value:String(Math.max(0,+v||0))})}
+function delay(d){const v=Math.max(0,(+$('delay').value||0)+d);$('delay').value=v;setDelay(v)}
+function setDelay(v){cmd('set_delay',{value:String(Math.max(0,+v||0))})}
+
+function render(){
+  // project + sequences
+  const p=$('proj');
+  if(p._sig!==S.projects.join('|')+S.project){p.innerHTML=S.projects.map(x=>`<option${x==S.project?' selected':''}>${esc(x)}</option>`).join('');p._sig=S.projects.join('|')+S.project}
+  p.disabled=S.running;
+  $('seqbar').innerHTML=S.seqs.map((q,i)=>`<button class="seqtab ${i==S.cur?'cur':''}" ${S.running?'disabled':''} onclick="cmd('select_seq',{i:${i}})">📂 ${esc(q.name)}<span class="n">${q.n}</span></button>`).join('');
+  // steps (re-render only when they change)
+  const ns=JSON.stringify([S.cur,S.steps,S.running]);
+  if(ns!==sig&&!dragging){sig=ns;const box=$('steps');
+    if(!S.steps.length)box.innerHTML='<div class="empty">No steps yet.<br><br>Tap <b>＋ Add step</b> or <b>⏺ Record</b>.</div>';
+    else box.innerHTML=S.steps.map((s,i)=>`<div class="step" data-i="${i}" onclick="pick(${i})" ondblclick="cmd('edit_step',{i:${i}})">
+      <div class="handle" onpointerdown="dragStart(event,${i})" title="Drag to move">⠿</div>
+      <div class="num">${i+1}</div>
+      <div class="desc"><div class="t">${s.name?`<b>${esc(s.name)}</b>`:''}${esc(s.desc)}</div>
+        <div class="m">${s.wait?('then wait '+esc(s.wait)):''}${s.once?'<span class="tag once">only once</span>':''}${s.chance?`<span class="tag">🎲 ${s.chance}%</span>`:''}</div></div>
+      <div class="acts"><button title="Edit" onclick="event.stopPropagation();cmd('edit_step',{i:${i}})">✏️</button>
+        <button title="Copy" onclick="event.stopPropagation();cmd('copy_step',{i:${i}})">⧉</button>
+        <button title="Test this step" onclick="event.stopPropagation();cmd('test_step',{i:${i}})">▶</button>
+        <button title="Delete" onclick="event.stopPropagation();del(${i})">🗑</button></div></div>`).join('');
+  }
+  document.querySelectorAll('.step').forEach(e=>{const i=+e.dataset.i;
+    e.classList.toggle('sel',i==sel&&!S.running);e.classList.toggle('now',S.running&&i==S.now)});
+  if(S.running&&S.now>=0){const e=document.querySelector(`.step[data-i="${S.now}"]`);
+    if(e&&e._seen!==S.rev){e._seen=S.rev;e.scrollIntoView({block:'nearest',behavior:'smooth'})}}
+  // sequence settings
+  if(document.activeElement!==$('loops'))$('loops').value=S.loops;
+  if(document.activeElement!==$('delay'))$('delay').value=S.delay;
+  const T=[['stop','Stop'],['next','Next sequence'],['goto','Go to sequence'],['project','Open project']];
+  $('then').innerHTML=T.map(([k,t])=>`<button class="chip ${S.then==k?'on':''}" onclick="cmd('set_then',{then:'${k}'})">${t}</button>`).join('');
+  let ex='';
+  if(S.then=='goto')ex=`<select class="sel" onchange="cmd('set_then',{then:'goto',then_seq:this.value})">${S.seqs.map(q=>`<option${q.name==S.then_seq?' selected':''}>${esc(q.name)}</option>`).join('')}</select>`;
+  if(S.then=='project')ex=`<select class="sel" onchange="cmd('set_then',{then:'project',then_project:this.value})"><option value="">(choose project)</option>${S.projects.filter(x=>x!=S.project).map(x=>`<option${x==S.then_project?' selected':''}>${esc(x)}</option>`).join('')}</select><div class="sub" style="color:var(--mute);font-size:12px;margin-top:4px">opens it and presses START</div>`;
+  if($('then_extra')._ex!==ex){$('then_extra').innerHTML=ex;$('then_extra')._ex=ex}
+  // live
+  const L=S.live||{};
+  $('lv_st').textContent=S.running?(S.paused?'⏸ Paused':(L.step||'Running…')):'Ready';
+  $('lv_sub').textContent=S.running?(L.cd?(L.cd.what+' · '+L.cd.left.toFixed(1)+' s'):(L.desc||'')):(S.steps.length+' steps');
+  $('lv_prog').style.width=(S.running&&L.cd&&L.cd.total>0?Math.max(0,100-100*L.cd.left/L.cd.total):0)+'%';
+  const rd=$('lv_read');
+  if(L.read&&L.read.text){rd.style.display='';rd.className='read '+(L.read.ok?'ok':'no');
+    rd.innerHTML=`${L.read.ok?'✔':'✖'} ${esc(L.read.text)}${L.read.action?`<div style="color:var(--mute);font-size:12px">→ ${esc(L.read.action)}</div>`:''}`}
+  else rd.style.display='none';
+  const V=S.vars||{};$('vars').innerHTML=Object.keys(V).length?Object.keys(V).map(k=>`<b>${esc(k)}</b><span>${esc(V[k])}</span>`).join(''):'<span style="color:var(--mute)">none - tap 🏷 Vars</span>';
+  // footer
+  const sb=$('startbtn');sb.textContent=S.running?'⏹ Stop':'▶ Start';sb.className='big '+(S.running?'stop':'go');
+  $('pausebtn').style.display=S.running?'':'none';$('pausebtn').textContent=S.paused?'⏯ Resume':'⏸ Pause';
+  $('dot').className='dot'+(S.running?(S.paused?' pau':' run'):'');
+  $('st_a').textContent=S.status||'Ready';$('st_b').textContent=S.counts||'';
+  const c=$('cloud');c.className='hbtn cloud'+(S.remote.live?' live':S.remote.connected?' on':'');
+  c.textContent=S.remote.live?'⚡ LIVE':(S.remote.connected?'☁ ✔':(S.remote.on?'☁ ✖':'☁'));
+  document.title=(S.remote.live?'⚡ LIVE · ':'')+'KeyPresser · '+S.project;
+}
+function pick(i){sel=i;render()}
+function del(i){if(confirm('Delete step '+(i+1)+'?'))cmd('delete_step',{i})}
+$('proj').onchange=e=>cmd('switch_project',{name:e.target.value});
+// ---- drag & drop (mouse + touch)
+function dragStart(ev,i){
+  if(S.running)return; ev.preventDefault();
+  const box=$('steps'), el=ev.target.closest('.step'), r=el.getBoundingClientRect();
+  const ph=el.cloneNode(true); ph.classList.add('gap'); ph.style.visibility='hidden';
+  el.after(ph); el.classList.add('drag'); el.style.position='fixed'; el.style.width=r.width+'px';
+  el.style.left=r.left+'px'; el.style.top=r.top+'px'; el.style.margin='0';
+  dragging={i,el,ph,dy:ev.clientY-r.top,to:i};
+  const move=e=>{el.style.top=(e.clientY-dragging.dy)+'px';
+    const items=[...box.querySelectorAll('.step:not(.drag)')];
+    let to=items.length-1;
+    for(let k=0;k<items.length;k++){const b=items[k].getBoundingClientRect();
+      if(e.clientY<b.top+b.height/2){to=k;break}}
+    const target=items[to]; if(target&&target!==ph){
+      if(e.clientY<target.getBoundingClientRect().top+target.offsetHeight/2)target.before(ph);else target.after(ph)}
+    const bb=box.getBoundingClientRect();
+    if(e.clientY<bb.top+40)box.scrollTop-=12;if(e.clientY>bb.bottom-40)box.scrollTop+=12;};
+  const up=()=>{removeEventListener('pointermove',move);removeEventListener('pointerup',up);
+    const order=[...box.querySelectorAll('.step')].filter(x=>x!==el);
+    const to=order.indexOf(ph); el.remove(); ph.remove(); const from=dragging.i; dragging=null; sig='';
+    if(to>=0&&to!==from){sel=to;cmd('move_step',{from,to})}else render()};
+  addEventListener('pointermove',move);addEventListener('pointerup',up);
+}
+addEventListener('keydown',e=>{if(!S||S.running||e.target.tagName=='INPUT')return;
+  if(e.key=='ArrowDown'){sel=Math.min(S.steps.length-1,sel+1);render()}
+  if(e.key=='ArrowUp'){sel=Math.max(0,sel-1);render()}
+  if(e.key=='Enter')cmd('edit_step',{i:sel});if(e.key=='Delete')del(sel)});
+async function poll(){
+  try{const r=await fetch('/api/state',{headers:{'X-KP':TOKEN}}); if(r.status==200){S=await r.json();render()}}
+  catch(e){}
+}
+setInterval(poll,250);poll();
+addEventListener('beforeunload',()=>navigator.sendBeacon('/api/closed?t='+TOKEN));
+</script>
+</body></html>
