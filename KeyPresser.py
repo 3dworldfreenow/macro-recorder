@@ -6874,6 +6874,7 @@ class App:
         if n == "set_mode":
             if run:
                 return busy
+            self.args.mode = None             # the tab decides from now on
             if hasattr(self, "nb"):
                 self.nb.select(0 if c.get("mode") == "sequence" else 1)
             return True, ""
