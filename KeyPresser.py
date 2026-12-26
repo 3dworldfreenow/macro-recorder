@@ -598,17 +598,88 @@ def link_args(url, opts):
         args.append(BROWSERS[name]["private"])
     if opts.get("new_window"):
         args.append("--new-window")
+    if opts.get("maximize", True):
+        args.append("--start-maximized")
     args.append(url)
     return args
 
 
+BROWSER_CLASSES = ("Chrome_WidgetWin_1", "MozillaWindowClass",
+                   "ApplicationFrameWindow", "OperaWindowClass")
+
+
+def _browser_windows():
+    """Visible top-level browser windows: {hwnd: class}."""
+    u = ctypes.windll.user32
+    out = {}
+    me = os.getpid()
+    buf = ctypes.create_unicode_buffer(256)
+    PROC = ctypes.WINFUNCTYPE(ctypes.c_bool, ctypes.c_void_p, ctypes.c_void_p)
+
+    def cb(h, _):
+        if u.IsWindowVisible(h) and u.GetWindowTextLengthW(h) > 0:
+            u.GetClassNameW(h, buf, 256)
+            if buf.value in BROWSER_CLASSES:
+                pid = ctypes.c_ulong()
+                u.GetWindowThreadProcessId(h, ctypes.byref(pid))
+                if pid.value != me:
+                    out[h] = buf.value
+        return True
+    u.EnumWindows(PROC(cb), 0)
+    return out
+
+
+def _fg_browser():
+    u = ctypes.windll.user32
+    h = u.GetForegroundWindow()
+    return h if h in _browser_windows() else None
+
+
+def _maximize_new_browser(before, done, timeout=6.0):
+    """Maximize the browser window that the link opened (a new window, or
+    the browser window that came to the front)."""
+    u = ctypes.windll.user32
+    try:
+        t0 = time.time()
+        while time.time() - t0 < timeout:
+            time.sleep(0.25)
+            now = _browser_windows()
+            new = [h for h in now if h not in before]
+            target = new[-1] if new else None
+            if target is None and time.time() - t0 > 1.5:
+                target = _fg_browser()
+            if target:
+                time.sleep(0.3)
+                u.ShowWindow(target, 3)             # SW_MAXIMIZE
+                try:
+                    u.SetForegroundWindow(target)
+                except Exception:
+                    pass
+                break
+    except Exception:
+        pass
+    finally:
+        done.set()
+
+
 def open_link(url, opts=None):
-    """Open url: in a chosen Chrome / Edge profile, or the default browser."""
-    args = link_args(url, opts) if (opts or {}).get("browser") else None
+    """Open url: in a chosen Chrome / Edge profile, or the default browser.
+    Returns an Event that is set when the window was maximized (or None)."""
+    opts = opts or {}
+    done = None
+    if opts.get("maximize", True) and sys.platform == "win32":
+        try:
+            before = set(_browser_windows())
+        except Exception:
+            before = set()
+        done = threading.Event()
+        threading.Thread(target=_maximize_new_browser, args=(before, done),
+                         daemon=True).start()
+    args = link_args(url, opts) if opts.get("browser") else None
     if args:
         try:
             subprocess.Popen(args, close_fds=True)
-            return
+            return done
         except Exception:
             pass
     try:
@@ -618,6 +689,7 @@ def open_link(url, opts=None):
             webbrowser.open(url, new=2)
     except Exception:
         webbrowser.open(url, new=2)
+    return done
 
 
 def link_where(opts):
@@ -2055,6 +2127,7 @@ class Dialog(tk.Toplevel):
         self.b_name = tk.StringVar(value=opts.get("profile_name", ""))
         self.b_new = tk.BooleanVar(value=bool(opts.get("new_window")))
         self.b_priv = tk.BooleanVar(value=bool(opts.get("private")))
+        self.b_max = tk.BooleanVar(value=bool(opts.get("maximize", True)))
         f = tk.Frame(master, bg=self.BG)
         self.label(f, "Open in:").pack(anchor="w", pady=(8, 0))
         Choice(f, self.b_browser, ["Default browser", "Chrome", "Edge",
@@ -2066,6 +2139,8 @@ class Dialog(tk.Toplevel):
         self.label(pr, "Profile: ").pack(side="left")
         self.b_prof_btn = soft_button(pr, "", self.pick_profile, size=12)
         self.b_prof_btn.pack(side="left", fill="x", expand=True)
+        Toggle(f, "⛶ Open maximized (full size window)", self.b_max
+               ).pack(fill="x", pady=(0, 4))
         Toggle(self.b_more, "Open in a new window", self.b_new
                ).pack(fill="x", pady=(4, 0))
         Toggle(self.b_more, "Incognito / InPrivate", self.b_priv
@@ -2145,17 +2220,19 @@ class Dialog(tk.Toplevel):
 
     def browser_opts(self):
         br = self.b_browser.get()
+        mx = self.b_max.get()
         if br == "{browser}":
             return {"browser": "{browser}", "profile_dir": self.b_dir,
                     "profile_name": self.b_name.get(),
                     "new_window": self.b_new.get(),
-                    "private": self.b_priv.get()}
+                    "private": self.b_priv.get(), "maximize": mx}
         if br not in BROWSERS:
             return {"browser": "", "profile_dir": "", "profile_name": "",
-                    "new_window": False, "private": False}
+                    "new_window": False, "private": False, "maximize": mx}
         return {"browser": br, "profile_dir": self.b_dir,
                 "profile_name": self.b_name.get(),
-                "new_window": self.b_new.get(), "private": self.b_priv.get()}
+                "new_window": self.b_new.get(), "private": self.b_priv.get(),
+                "maximize": mx}
 
     def url_row(self, master, var):
         r = tk.Frame(master, bg=self.BG)
@@ -7582,7 +7659,9 @@ class App:
                         opts = dict(st, browser=acc["browser"],
                                     profile_dir=acc.get("profile_dir", ""),
                                     profile_name=acc.get("profile_name", ""))
-                open_link(url, opts)
+                ev = open_link(url, opts)
+                if ev is not None:
+                    ev.wait(6)
                 n["link"] += 1
                 _pd = profile_dir_for(opts.get("browser", ""),
                                       opts.get("profile_dir"))

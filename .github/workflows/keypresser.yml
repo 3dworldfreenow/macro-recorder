@@ -1087,6 +1087,49 @@ jobs:
           Get-Process chrome -ErrorAction SilentlyContinue | Stop-Process -Force
           "PROFILE VARIABLE TEST PASSED"
 
+      - name: Test links open maximized
+        shell: pwsh
+        run: |
+          Add-Type -AssemblyName System.Drawing
+          Add-Type @"
+          using System; using System.Text; using System.Runtime.InteropServices;
+          public class W9 {
+            public delegate bool EnumProc(IntPtr h, IntPtr p);
+            [DllImport("user32.dll")] public static extern bool EnumWindows(EnumProc f, IntPtr p);
+            [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr h);
+            [DllImport("user32.dll")] public static extern bool IsZoomed(IntPtr h);
+            [DllImport("user32.dll", CharSet=CharSet.Unicode)] public static extern int GetClassName(IntPtr h, StringBuilder s, int n);
+            [DllImport("user32.dll", CharSet=CharSet.Unicode)] public static extern int GetWindowText(IntPtr h, StringBuilder s, int n);
+            public static string List() {
+              var sb = new StringBuilder();
+              EnumWindows((h, p) => {
+                if (!IsWindowVisible(h)) return true;
+                var c = new StringBuilder(256); GetClassName(h, c, 256);
+                var t = new StringBuilder(256); GetWindowText(h, t, 256);
+                if (c.ToString() == "Chrome_WidgetWin_1" && t.Length > 0)
+                  sb.AppendLine((IsZoomed(h) ? "MAX " : "normal ") + t.ToString());
+                return true; }, IntPtr.Zero);
+              return sb.ToString();
+            }
+          }
+          "@
+          Get-Process chrome -ErrorAction SilentlyContinue | Stop-Process -Force
+          Start-Sleep 1
+          Remove-Item max_log.txt -ErrorAction SilentlyContinue
+          $lk = @{type="link"; name="site"; url="https://example.com/"; browser="Chrome"; profile_dir="Profile 2"; profile_name="Work"; new_window=$true; maximize=$true; amin=3; amax=3}
+          @{loops=1; steps=@($lk)} | ConvertTo-Json -Depth 8 | Set-Content seq_max.json -Encoding utf8
+          $a = "--mode sequence --seq-file $pwd\seq_max.json --start --no-settings --delay 1 --quit-when-done --log $pwd\max_log.txt"
+          Start-Process dist\KeyPresser\KeyPresser.exe -ArgumentList $a -PassThru | Wait-Process -Timeout 60 -ErrorAction SilentlyContinue
+          Start-Sleep 1
+          $w = [W9]::List()
+          "Chrome windows:"; $w
+          $bmp = New-Object System.Drawing.Bitmap 1024, 768
+          [System.Drawing.Graphics]::FromImage($bmp).CopyFromScreen(0, 0, 0, 0, [System.Drawing.Size]::new(1024, 768))
+          $bmp.Save("$pwd\kp_link_maximized.png")
+          Get-Process chrome -ErrorAction SilentlyContinue | Stop-Process -Force
+          if ($w -notmatch "MAX ") { throw "Chrome window should be maximized" }
+          "MAXIMIZED TEST PASSED"
+
       - name: Test Group for each account (Chrome profiles + Gmail u/N)
         shell: pwsh
         run: |
@@ -1267,6 +1310,7 @@ jobs:
             kp_variables.png
             kp_find_chance_step.png
             kp_ai_step.png
+            kp_link_maximized.png
             kp_find_chance_run_1.png
             kp_find_chance_run_2.png
             kp_script_view.png
