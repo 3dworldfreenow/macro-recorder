@@ -347,6 +347,9 @@ class RemoteClient:
                 self.wake.wait(2)
                 self.wake.clear()
                 continue
+            if not self.app.rsnap:
+                time.sleep(0.3)                  # app not ready yet
+                continue
             try:
                 r = _rhttp("POST", "/api/hb", dict(self.app.rsnap), timeout=15)
                 self.connected, self.err, self.last_ok = True, "", time.time()
