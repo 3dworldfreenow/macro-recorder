@@ -73,6 +73,9 @@ The ☁ button turns green **☁ ✔** when connected, red **⚡ LIVE** when som
   JSON, download, open a file from your computer). 💾 Save to PC checks the JSON,
   keeps the old file as `.bak`, and restarts KeyPresser if that file is in use.
 - **⬆ Update app:** the PC downloads the newest KeyPresser and restarts.
+- **⬆ Update server** (home page, top right - shows when GitHub has a newer
+  server.py): downloads it, checks it, keeps the old one as `data/server.py.bak`
+  and restarts the server. PCs reconnect by themselves.
 
 Without Live, each PC checks in every 15 seconds (tiny messages), so commands
 arrive within ~15 s.

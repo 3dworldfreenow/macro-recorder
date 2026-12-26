@@ -27,6 +27,13 @@ os.makedirs(DATA, exist_ok=True)
 PCS_FILE = os.path.join(DATA, "pcs.json")
 SECRET_FILE = os.path.join(DATA, "secret.key")
 
+SERVER_CODE = ""      # set by the build: fingerprint of this server.py
+SERVER_BUILD = 0
+UPDATE_BASE = os.environ.get(
+    "KP_UPDATE_URL",
+    "https://github.com/3dworldfreenow/macro-recorder/releases/download/"
+    "keypresser")
+
 HB_SLOW = 15          # seconds between heartbeats normally
 LIVE_SECS = 300       # live mode switches off after 5 min without the page
 ONLINE_SECS = 45      # no heartbeat for this long = offline
@@ -280,6 +287,78 @@ def files_page(name):
     return render_template_string(FILES_HTML, name=name)
 
 
+_SRV_INFO = {"t": 0, "info": None, "err": ""}
+
+
+def _get_url(url, timeout=30):
+    import urllib.request
+    req = urllib.request.Request(url, headers={"User-Agent": "KeyPresser"})
+    with urllib.request.urlopen(req, timeout=timeout) as r:
+        return r.read()
+
+
+@app.get("/ui/server")
+@login_required
+def ui_server():
+    """This server's version and whether GitHub has a newer server.py."""
+    if request.args.get("check") or time.time() - _SRV_INFO["t"] > 600:
+        try:
+            _SRV_INFO["info"] = json.loads(_get_url(UPDATE_BASE +
+                                                    "/version.json"))
+            _SRV_INFO["err"] = ""
+        except Exception as e:
+            _SRV_INFO["err"] = str(e)
+        _SRV_INFO["t"] = time.time()
+    i = _SRV_INFO["info"] or {}
+    new = i.get("server_code")
+    r = jsonify(build=SERVER_BUILD, code=SERVER_CODE,
+                newest=i.get("build"), notes=i.get("notes", ""),
+                update=bool(new and new != SERVER_CODE),
+                err=_SRV_INFO["err"])
+    r.headers["Cache-Control"] = "no-store"
+    return r
+
+
+@app.post("/ui/server/update")
+@login_required
+def ui_server_update():
+    """Download the newest server.py, check it, swap it in, restart."""
+    import py_compile
+    import tempfile
+    me = os.path.abspath(__file__)
+    try:
+        code = _get_url(UPDATE_BASE + "/server.py", 60)
+        if b"FILES_HTML" not in code or len(code) < 10000:
+            raise RuntimeError("the download looks broken")
+        fd, tmp = tempfile.mkstemp(suffix=".py")
+        with os.fdopen(fd, "wb") as f:
+            f.write(code)
+        py_compile.compile(tmp, doraise=True)
+        os.remove(tmp)
+        with open(me, "rb") as f:
+            old = f.read()
+        with open(os.path.join(DATA, "server.py.bak"), "wb") as f:
+            f.write(old)                         # undo: copy this back
+        with open(me, "wb") as f:                # keeps owner / permissions
+            f.write(code)
+    except PermissionError:
+        return jsonify(ok=False, msg="no permission to write server.py - "
+                       "run: chown keypresser: " + me)
+    except Exception as e:
+        return jsonify(ok=False, msg=f"update failed: {e}")
+
+    def restart():
+        time.sleep(1.0)
+        import sys
+        try:                       # free the port for the new server
+            os.closerange(3, 65536)
+        except Exception:
+            pass
+        os.execv(sys.executable, [sys.executable, me] + sys.argv[1:])
+    threading.Thread(target=restart, daemon=True).start()
+    return jsonify(ok=True, msg="updated - the server restarts now")
+
+
 @app.get("/pc/<name>")
 @login_required
 def pc_page(name):
@@ -465,7 +544,10 @@ content="width=device-width,initial-scale=1"><title>KeyPresser PCs</title>
 <style>""" + BASE_CSS + """
 .pcs{grid-template-columns:repeat(auto-fill,minmax(min(280px,100%),1fr))}
 .pc{cursor:pointer}.pc h3{margin:0 0 6px}</style></head><body>
-<header><b>⌨ KeyPresser</b><span style="flex:1"></span><a href=/logout>Logout</a></header>
+<header><b>⌨ KeyPresser</b><span style="flex:1"></span>
+<span id=srv class=muted style="color:#c7d2fe;font-size:12px"></span>
+<button id=srvup style="display:none;background:linear-gradient(135deg,#22c55e,#16a34a);color:#fff" onclick="srvUpdate()">⬆ Update server</button>
+<a href=/logout>Logout</a></header>
 <div class=bar></div><main>
 <div class=card><div class=row><b>Your PCs</b> <span class=muted id=info></span>
 <span style="flex:1"></span><div class=row style="flex:1 1 260px;justify-content:flex-end">
@@ -496,6 +578,24 @@ async function addpc(){
   style="width:100%" onclick="this.select()">`:('✖ '+d.error); load();
 }
 load(); setInterval(load,3000);
+let SV={};
+async function srvInfo(check){try{const r=await fetch('/ui/server'+(check?'?check=1':''),{cache:'no-store'});SV=await r.json()}catch(e){return}
+ document.getElementById('srv').textContent='server '+(SV.build?'build '+SV.build:'(old)')+(SV.update?' · new: '+SV.newest:'');
+ document.getElementById('srv').onclick=()=>srvInfo(true);document.getElementById('srv').style.cursor='pointer';
+ document.getElementById('srv').title='Tap to check for a new server now';
+ document.getElementById('srvup').style.display=SV.update?'':'none'}
+async function srvUpdate(){
+ if(!confirm('Update the server to the newest version?\\n'+(SV.notes||'')+'\\n\\nIt restarts (PCs reconnect by themselves in a few seconds).'))return;
+ const b=document.getElementById('srvup');b.disabled=true;b.textContent='⏳ Updating…';
+ let d={};try{d=await (await fetch('/ui/server/update',{method:'POST'})).json()}catch(e){d={ok:false,msg:'no answer'}}
+ if(!d.ok){alert('✖ '+(d.msg||'failed'));b.disabled=false;b.textContent='⬆ Update server';return}
+ b.textContent='♻ Restarting…';
+ const was=SV.code; await new Promise(r=>setTimeout(r,2500));
+ for(let i=0;i<40;i++){await new Promise(r=>setTimeout(r,1500));
+  try{const r=await fetch('/ui/server?check=1',{cache:'no-store'});if(r.ok){const v=await r.json();if(v.code!==was){SV=v;break}}}catch(e){}}
+ b.disabled=false;b.textContent='⬆ Update server';srvInfo();
+ alert(SV.update?'Still old - try again or update by hand':'✔ Server updated to build '+SV.build)}
+srvInfo(); setInterval(srvInfo,600000);
 </script></body></html>"""
 
 PC_HTML = """<!doctype html><html><head><meta name=viewport
