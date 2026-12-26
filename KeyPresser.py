@@ -2771,7 +2771,9 @@ class GmailDialog(Dialog):
                              justify="left", font=(FONT, sz(9)),
                              wraplength=sz(560))
         self.ulab.pack(fill="x")
-        soft_button(b, "▶ Test open now", lambda: open_link(self.build()[1], {})
+        soft_button(b, "▶ Test open now", lambda: open_link(
+            self.build()[1], parent.browser_opts()
+            if hasattr(parent, "browser_opts") else {})
                     ).pack(anchor="w", pady=(6, 0))
         for v in (self.acc, self.email, self.folder, self.match, self.where,
                   self.days, self.cat):
