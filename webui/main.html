@@ -156,27 +156,49 @@ transition:background .2s;flex:none}
 background:#fff;transition:left .2s;box-shadow:0 1px 3px #0003}
 .tog.on i{background:var(--ok)}.tog.on i:after{left:23px}
 .mini{padding:7px 11px;font-size:13.5px}
-.sub{display:flex;align-items:center;gap:8px;padding:8px 10px;border:2px solid var(--line);
+.subst{display:flex;align-items:center;gap:8px;padding:8px 10px;border:2px solid var(--line);
 border-radius:12px;margin:6px 0;background:var(--bg)}
-.sub .d{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-size:14px}
+.subst .d{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-size:14px}
 .br{border-left:4px solid var(--ok);padding-left:12px;margin:10px 0}.br.no{border-left-color:var(--bad)}
 .err{color:var(--bad);font-weight:600;padding:6px 0}
+
+.seg{display:inline-flex;background:#ffffff1f;border-radius:12px;padding:3px;gap:2px}
+.seg button{background:transparent;color:#fff;padding:7px 12px;border-radius:10px}
+.seg button.on{background:#fff;color:#4338ca}
+.cdlg{position:fixed;inset:0;display:grid;place-items:center;z-index:45;background:#0f172a66;
+backdrop-filter:blur(3px);animation:fade .2s}
+.cdlg .box{background:var(--bg);width:min(680px,94vw);max-height:90vh;border-radius:18px;display:flex;
+flex-direction:column;box-shadow:0 30px 80px #0f172a55;animation:pop .22s cubic-bezier(.2,.8,.2,1)}
+@keyframes pop{from{transform:scale(.96);opacity:0}}
+.cdlg .hd{padding:14px 18px;display:flex;align-items:center;gap:10px;border-bottom:1px solid var(--line);
+background:var(--card);border-radius:18px 18px 0 0}.cdlg .hd h3{margin:0;flex:1;font-size:18px}
+.cdlg .bd{padding:14px 18px;overflow-y:auto}.cdlg .ft{padding:12px 18px;display:flex;gap:10px;
+justify-content:flex-end;border-top:1px solid var(--line);background:var(--card);border-radius:0 0 18px 18px}
+.cdlg .ft .ok{background:var(--ok);color:#fff;padding:11px 22px}
+.tbl{width:100%;border-collapse:separate;border-spacing:0 6px}.tbl td{padding:2px 4px}
+.timers{flex:1;overflow-y:auto;padding:12px}
+.titem{display:flex;align-items:center;gap:8px;padding:8px 10px;border:2px solid var(--line);
+border-radius:12px;margin:6px 0;background:var(--bg)}.titem .d{flex:1;min-width:0;overflow:hidden;
+text-overflow:ellipsis;white-space:nowrap}
+.mono{font-family:Consolas,monospace;font-size:13px;white-space:pre;tab-size:2}
 </style></head>
 <body>
 <div class="app">
 <header>
   <span class="logo">⌨ KeyPresser</span>
   <select class="hsel" id="proj" title="Project"></select>
-  <button class="hbtn" onclick="cmd('projects')" title="Projects">📁</button>
+  <button class="hbtn" onclick="projectsDlg()" title="Projects">📁</button>
+  <span class="seg" id="modeseg"><button id="m_seq" onclick="setMode('sequence')">▶ Sequences</button><button id="m_tim" onclick="setMode('timers')">⏱ Timers</button></span>
   <span class="grow"></span>
-  <button class="hbtn" onclick="cmd('vars')">🏷 Vars</button>
-  <button class="hbtn" onclick="cmd('script')" title="Steps as text">📝</button>
-  <button class="hbtn cloud" id="cloud" onclick="cmd('connect')">☁</button>
+  <button class="hbtn" onclick="varsDlg()">🏷 Vars</button>
+  <button class="hbtn" onclick="scriptDlg()" title="Steps as text">📝</button>
+  <button class="hbtn cloud" id="cloud" onclick="connectDlg()">☁</button>
   <button class="hbtn" onclick="theme()" title="Light / dark">◐</button>
   <button class="hbtn" onclick="menu(event,[['🗔 Classic window','classic'],['⌨ Touch keyboard','keyboard']])">⋯</button>
 </header>
 <main>
-  <section class="card list">
+  <section class="card list" id="timersview" style="display:none"><div class="timers" id="timers"></div></section>
+  <section class="card list" id="seqview">
     <div class="seqbar" id="seqbar"></div>
     <div class="steps" id="steps"></div>
     <div class="toolbar">
@@ -192,7 +214,7 @@ border-radius:12px;margin:6px 0;background:var(--bg)}
       <div class="st" id="lv_st">Ready</div><div class="sub" id="lv_sub"></div>
       <div class="prog"><i id="lv_prog"></i></div>
       <div class="read" id="lv_read" style="display:none"></div></div>
-    <div class="card sect"><h4>This sequence</h4>
+    <div class="card sect" id="seqsettings"><h4>This sequence</h4>
       <div class="row">Repeat <span class="stepper"><button onclick="loops(-1)">−</button>
         <input id="loops" inputmode="numeric" onchange="setLoops(this.value)"><button onclick="loops(1)">＋</button></span>
         <span class="sub" style="color:var(--mute)">times · 0 = forever</span></div>
@@ -287,6 +309,11 @@ function render(){
     rd.innerHTML=`${L.read.ok?'✔':'✖'} ${esc(L.read.text)}${L.read.action?`<div style="color:var(--mute);font-size:12px">→ ${esc(L.read.action)}</div>`:''}`}
   else rd.style.display='none';
   const V=S.vars||{};$('vars').innerHTML=Object.keys(V).length?Object.keys(V).map(k=>`<b>${esc(k)}</b><span>${esc(V[k])}</span>`).join(''):'<span style="color:var(--mute)">none - tap 🏷 Vars</span>';
+  // mode
+  const tm=S.mode=='timers';$('m_seq').className=tm?'':'on';$('m_tim').className=tm?'on':'';
+  $('seqview').style.display=tm?'none':'';$('timersview').style.display=tm?'':'none';
+  $('seqsettings').style.display=tm?'none':'';
+  if(tm){if(!META)meta().then(()=>{$('timers')._sig='';renderTimers()});else renderTimers()}
   // footer
   const sb=$('startbtn');sb.textContent=S.running?'⏹ Stop':'▶ Start';sb.className='big '+(S.running?'stop':'go');
   $('pausebtn').style.display=S.running?'':'none';$('pausebtn').textContent=S.paused?'⏯ Resume':'⏸ Pause';
@@ -439,11 +466,11 @@ const PANELS={
     +sec('📋 What to paste',chips(id,'source',[['fixed','Fixed text'],['ocr','Pick by OCR (pairs)']])+src)
     +sec('⌨ How',chips(id,'how',[['paste','Paste'],['type','Type letters']])+tog(id,'enter','Press Enter after'))},
  group:id=>{const E=EDS[id].E,M=META;const subs=E.steps||[];
-   return sec('🗂 Sub-steps',(subs.length?subs.map((s,k)=>`<div class="sub"><span class="num">${k+1}</span><span class="d">${esc(s.name?s.name+' · ':'')}${esc(subDesc(s))}</span>
+   return sec('🗂 Sub-steps',(subs.length?subs.map((s,k)=>`<div class="subst"><span class="num">${k+1}</span><span class="d">${esc(s.name?s.name+' · ':'')}${esc(subDesc(s))}</span>
      <button class="mini" onclick="subEd(${id},${k})">✏</button><button class="mini" onclick="subMv(${id},${k},-1)">▲</button><button class="mini" onclick="subMv(${id},${k},1)">▼</button><button class="mini" onclick="subDel(${id},${k})">🗑</button></div>`).join(''):'<div class="hint">No sub-steps yet.</div>')
      +`<button class="btn-add mini" style="margin-top:6px" onclick="subEd(${id},-1)">＋ Add sub-step</button>`)+timesUI(id)
     +sec('🔁 Repeat for each value of a variable',selF(id,'foreach',M.vars,'(off)'),'Example: user = 0-10, then u/{user} in a link opens Gmail user 0…10')
-    +sec('👥 Run for each account',(E.accounts||[]).map((a,k)=>`<div class="sub"><span class="d">${esc([a.browser,a.profile_name||a.profile_dir,a.gmail?('Gmail '+(String(a.gmail).includes('@')?a.gmail:'u/'+a.gmail)):''].filter(Boolean).join(' · ')||'(same as the link)')}</span><button class="mini" onclick="accDel(${id},${k})">🗑</button></div>`).join('')
+    +sec('👥 Run for each account',(E.accounts||[]).map((a,k)=>`<div class="subst"><span class="d">${esc([a.browser,a.profile_name||a.profile_dir,a.gmail?('Gmail '+(String(a.gmail).includes('@')?a.gmail:'u/'+a.gmail)):''].filter(Boolean).join(' · ')||'(same as the link)')}</span><button class="mini" onclick="accDel(${id},${k})">🗑</button></div>`).join('')
       +`<div class="f"><button class="mini" onclick="accAll(${id},'Chrome')">＋ All Chrome profiles</button><button class="mini" onclick="accAll(${id},'Edge')">＋ All Edge profiles</button>
         <button class="mini" onclick="accN(${id})">＋ Gmail u/0…u/N</button></div>`+((E.accounts||[]).length?tog(id,'acc_close','Close the browser window after each account'):''))},
  set:id=>{const E=EDS[id].E;return sec('🧮 Set a variable',F('Variable',`<input class="in" style="width:160px" list="dl_vars" value="${esc(E.var||'')}" oninput='V(${id},"var",this.value)'>`)
@@ -459,8 +486,8 @@ const PANELS={
 };
 function subDesc(s){const t=TYPES.find(x=>x[0]==s.type);return (t?t[1]:s.type)+' '+(s.key||s.url||s.keyword||s.var||s.text||'')}
 function lprof(id,v){const [d,n]=v.split('|');V(id,'profile_dir',d||'');V(id,'profile_name',n||'')}
-async function gmail(id){const r=await job('gmail',{url:EDS[id].E.url||''});if(r.url){V(id,'url',r.url);R(id)}}
-async function gkey(id){const r=await job('gemini_key');META.gemini=!!r.gemini;R(id)}
+function gmail(id){gmailDlg(EDS[id].E.url||'',u=>{V(id,'url',u);R(id)})}
+function gkey(id){geminiDlg(()=>R(id))}
 async function models(id){toast('Loading models…');const r=await job('models');if(r.error)return toast('✖ '+r.error);
   const m=prompt('Models:\n'+r.models.join('\n')+'\n\nType the model to use:',EDS[id].E.model);if(m){V(id,'model',m);R(id)}}
 function pairV(id,k,f,v){EDS[id].E.pairs[k][f]=v;EDS[id].dirty=true}
@@ -513,6 +540,160 @@ async function edTest(id){await cmd('test_step_data',{step:clean(EDS[id].E)})}
 async function editStep(i){const r=await fetch('/api/step?i='+i,{headers:{'X-KP':TOKEN}});const d=await r.json();
   if(d.step)openEditor(d.step,'Step '+(i+1),{i})}
 function addStep(){openEditor(null,'New step',{i:-1,after:selIdx()})}
+
+
+// ================= stage 3: dialogs + timers =================
+function dlg(title,body,buttons,wide){closeDlg();const d=document.createElement('div');d.className='cdlg';d.id='cdlg';
+  d.innerHTML=`<div class="box" style="${wide?'width:min(920px,96vw)':''}"><div class="hd"><h3>${title}</h3><button class="ghost" onclick="closeDlg()">✕</button></div>
+  <div class="bd" id="cdbd">${body}</div><div class="ft">${buttons||''}</div></div>`;
+  d.addEventListener('click',e=>{if(e.target===d)closeDlg()});document.body.appendChild(d);return d}
+function closeDlg(){const d=$('cdlg');if(d)d.remove()}
+async function GET(p){const r=await fetch(p,{headers:{'X-KP':TOKEN}});return r.json()}
+function setMode(m){cmd('set_mode',{mode:m})}
+
+// ---- variables
+let VG={},VP={};
+async function varsDlg(){const d=await GET('/api/vars');VG=d.g;VP=d.p;drawVars()}
+function varRows(which){const o=which=='p'?VP:VG;return Object.keys(o).map(k=>`<tr><td><input class="in" style="width:150px" value="${esc(k)}" onchange="vRen('${which}','${esc(k)}',this.value)"></td>
+  <td style="width:100%"><input class="in w" style="width:100%" value="${esc(o[k])}" oninput="(${which=='p'?'VP':'VG'})['${esc(k)}']=this.value"></td>
+  <td><button class="mini" onclick="delete (${which=='p'?'VP':'VG'})['${esc(k)}'];drawVars()">🗑</button></td></tr>`).join('')}
+function vRen(w,o,n){const t=w=='p'?VP:VG;n=n.trim();if(!n||n==o)return;t[n]=t[o];delete t[o];drawVars()}
+function vAdd(w){const t=w=='p'?VP:VG;let k='var'+(Object.keys(t).length+1);t[k]='';drawVars()}
+function drawVars(){dlg('🏷 Variables',`<div class="hint" style="color:var(--mute);font-size:13px;margin-bottom:8px">Write {name} in links, paste text and words. A list like <b>0-10</b> or <b>a, b, c</b> can drive “repeat for each”.</div>
+  ${sec('📁 This project: '+esc(S.project),`<table class="tbl">${varRows('p')}</table><button class="mini" onclick="vAdd('p')">＋ Add</button>`)}
+  ${sec('🌐 All projects (global)',`<table class="tbl">${varRows('g')}</table><button class="mini" onclick="vAdd('g')">＋ Add</button>`,'Same name in both: this project wins.')}`,
+  `<button class="cancel" onclick="closeDlg()">Cancel</button><button class="ok" onclick="saveVars()">✔ Save</button>`)}
+async function saveVars(){const r=await cmd('set_vars',{g:VG,p:VP});if(r&&r.ok){closeDlg();META=null}}
+
+// ---- projects
+async function projectsDlg(){const d=await GET('/api/projects');
+  dlg('📁 Projects',`${d.projects.map(p=>`<div class="titem"><span style="font-size:20px">${p.name==d.current?'📂':'📁'}</span>
+   <span class="d"><b>${esc(p.name)}</b> <span style="color:var(--mute);font-size:13px">${p.seqs} sequences · ${p.steps} steps${p.name==d.current?' · open now':''}</span></span>
+   ${p.name!=d.current?`<button class="mini btn-add" onclick="pjOp('project_open','${esc(p.name)}')">Open</button>`:''}
+   <button class="mini" onclick="pjRen('${esc(p.name)}')">✏</button><button class="mini" onclick="pjOp('project_copy','${esc(p.name)}')">⧉</button>
+   ${p.name!=d.current?`<button class="mini" onclick="if(confirm('Delete project ${esc(p.name)}?'))pjOp('project_delete','${esc(p.name)}')">🗑</button>`:''}</div>`).join('')}`,
+  `<button class="btn-add" onclick="pjNew()">＋ New project</button><button class="cancel" onclick="closeDlg()">Close</button>`)}
+async function pjOp(c,name,extra){const r=await cmd(c,Object.assign({name},extra||{}));if(c=='project_open'){if(r&&r.ok)closeDlg()}else projectsDlg()}
+function pjRen(n){const v=prompt('New name for '+n,n);if(v&&v!=n)pjOp('project_rename',n,{new:v})}
+function pjNew(){const v=prompt('Name of the new project','Project');if(v)cmd('project_new',{name:v}).then(projectsDlg)}
+
+// ---- script view
+let SC={what:'seq',view:'text'};
+async function scriptDlg(){const d=await GET('/api/script?what='+SC.what);SC.d=d;
+  const ro=SC.view=='text';
+  dlg('📝 Steps as text',`<div class="f">${['seq','project'].map(w=>`<button class="chip ${SC.what==w?'on':''}" onclick="SC.what='${w}';scriptDlg()">${w=='seq'?'This sequence':'Whole project'}</button>`).join('')}
+   <span class="grow"></span>${[['text','Readable'],['json','JSON (edit)']].map(([v,t])=>`<button class="chip ${SC.view==v?'on':''}" onclick="SC.view='${v}';scriptDlg()">${t}</button>`).join('')}</div>
+   <textarea id="sctext" class="ta mono" style="min-height:52vh" ${ro?'readonly':''}>${esc(ro?d.text:d.json)}</textarea>
+   <div class="f"><button class="mini" onclick="navigator.clipboard.writeText($('sctext').value).then(()=>toast('✔ Copied'))">📋 Copy all</button>
+   <button class="mini" onclick="scFile()">💾 Save file</button><button class="mini" onclick="$('scopen').click()">📥 Open file</button>
+   <input type="file" id="scopen" accept=".json,.txt" style="display:none" onchange="scLoad(this)"><span id="scinfo" style="color:var(--mute)">${ro?'Readable (read only) - switch to JSON to change steps':'Change the JSON, then ✔ Apply'}</span></div>`,
+  `<button class="cancel" onclick="closeDlg()">Close</button>${ro?'':`<button class="ok" onclick="scApply()">✔ Apply</button>`}`,true)}
+function scFile(){const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([$('sctext').value],{type:'text/plain'}));
+  a.download=(SC.view=='json'?'steps.json':'steps.txt');a.click()}
+function scLoad(inp){const f=inp.files[0];if(!f)return;f.text().then(t=>{SC.view='json';scriptDlg().then(()=>{$('sctext').value=t})})}
+async function scApply(){const r=await cmd('script_apply',{what:SC.what,text:$('sctext').value});if(r&&r.ok)closeDlg();else $('scinfo').innerHTML=`<span style="color:var(--bad)">${esc(r&&r.msg)}</span>`}
+
+// ---- connect (server)
+let RC={};
+async function connectDlg(){RC=await GET('/api/remote');drawConnect()}
+function drawConnect(msg){dlg('☁ Connect to your server',`<div class="hint" style="color:var(--mute)">Your server shows this PC and can start / stop / restart KeyPresser, and see the screen in ⚡ Live.</div>
+  ${F('Server address',`<input class="in w" value="${esc(RC.url||'')}" placeholder="https://kp.yourserver.com" oninput="RC.url=this.value">`)}
+  ${F('This PC’s token',`<input class="in w" type="password" id="rctok" value="${esc(RC.token||'')}" oninput="RC.token=this.value"><button class="mini" onclick="const e=$('rctok');e.type=e.type=='password'?'text':'password'">👁</button>`)}
+  <div class="tog ${RC.on?'on':''}" onclick="RC.on=!RC.on;drawConnect()"><i></i>Connected (send status, accept commands)</div>
+  <div class="tog ${RC.keys?'on':''}" onclick="RC.keys=!RC.keys;drawConnect()"><i></i>Allow remote keyboard &amp; click (from ⚡ Live)</div>
+  <div style="margin-top:8px">${msg||(RC.connected?'<span style="color:var(--ok)">🟢 connected now</span>':RC.err?`<span style="color:var(--bad)">✖ ${esc(RC.err)}</span>`:'')}</div>`,
+  `<button class="mini" onclick="rcTest()">✔ Test connection</button><button class="cancel" onclick="closeDlg()">Cancel</button><button class="ok" onclick="cmd('remote_save',RC).then(closeDlg)">✔ Save</button>`)}
+async function rcTest(){drawConnect('⏳ connecting…');const r=await job('remote_test',{url:RC.url,token:RC.token});
+  drawConnect(`<span style="color:${r.ok?'var(--ok)':'var(--bad)'}">${esc(r.msg||'')}</span>`)}
+
+// ---- gemini key
+function geminiDlg(after){let K='';dlg('🔑 Gemini API key',`<div class="hint" style="color:var(--mute)">Get one free at <b>aistudio.google.com</b> → Get API key. It is saved encrypted on this PC.</div>
+  <div class="f"><input class="in w" type="password" id="gk" placeholder="${META&&META.gemini?'(a key is saved - type a new one to change it)':'paste your key'}"></div><div id="gkinfo"></div>`,
+  `<button class="mini" onclick="gkCheck()">✔ Check key</button><button class="mini" onclick="cmd('gemini_save',{key:''}).then(()=>{META&&(META.gemini=false);closeDlg();after&&after()})">🗑 Remove</button>
+   <button class="cancel" onclick="closeDlg()">Cancel</button><button class="ok" onclick="gkSave()">✔ Save</button>`);
+  window._gkAfter=after}
+async function gkCheck(){$('gkinfo').textContent='⏳ checking…';const r=await job('gemini_check',{key:$('gk').value});
+  $('gkinfo').innerHTML=`<span style="color:${r.ok?'var(--ok)':'var(--bad)'}">${esc(r.msg)}</span>`}
+async function gkSave(){const k=$('gk').value.trim();if(!k)return closeDlg();await cmd('gemini_save',{key:k});if(META)META.gemini=true;closeDlg();window._gkAfter&&window._gkAfter()}
+
+// ---- gmail search builder
+const GF={'Spam':'in:spam','Inbox':'in:inbox','All mail':'','Everywhere':'in:anywhere','Sent':'in:sent','Trash':'in:trash'};
+const GC={'Any tab':'','Primary':'category:primary','Promotions':'category:promotions','Social':'category:social','Updates':'category:updates','Forums':'category:forums'};
+const GL={'Unread':'is:unread','Read':'is:read','Starred':'is:starred','Important':'is:important','Has attachment':'has:attachment'};
+function gParse(url){const r={acc:'0',folder:'Spam',cat:'Any tab',flags:[],words:'',any:true,sender:false,days:0};
+  if(!/mail\.google\.com/.test(url||''))return r;let m=url.match(/\/mail\/u\/(\d+|\{\w+\})/);if(m)r.acc=m[1];
+  m=url.match(/authuser=([^&#]+)/);if(m)r.acc=decodeURIComponent(m[1]);r.folder='All mail';
+  m=url.match(/#search\/(.*)$/);let q=m?decodeURIComponent(m[1].replace(/\+/g,' ')):'';
+  const take=(map,key,multi)=>{for(const [n,op] of Object.entries(map)){if(op&&new RegExp('(^|\\s)'+op.replace(/[:]/g,'\\:')+'(?=\\s|$)').test(q)){if(multi)r[key].push(n);else r[key]=n;q=q.replace(op,' ')}}};
+  take(GF,'folder');take(GC,'cat');take(GL,'flags',true);
+  m=q.match(/newer_than:(\d+)d/);if(m){r.days=+m[1];q=q.replace(m[0],' ')}q=q.trim();
+  if(q.startsWith('from:')){r.sender=true;q=q.slice(5)}
+  if(/^\{.*\}$/.test(q))q=q.slice(1,-1);else if(q.split(/\s+/).length>1)r.any=false;
+  r.words=(q.match(/"[^"]+"|\S+/g)||[]).map(w=>w.replace(/"/g,'')).join('\n');return r}
+function gQuery(g){const ws=g.words.split(/[\n,;]+/).map(w=>w.trim()).filter(Boolean).map(w=>w.includes(' ')?`"${w}"`:w);
+  const p=[];if(GF[g.folder])p.push(GF[g.folder]);if(GC[g.cat])p.push(GC[g.cat]);for(const f of g.flags)p.push(GL[f]);
+  if(ws.length){if(g.sender)p.push('from:'+(ws.length>1?'{'+ws.join(' ')+'}':ws[0]));else if(ws.length>1&&g.any)p.push('{'+ws.join(' ')+'}');else p.push(...ws)}
+  if(+g.days)p.push('newer_than:'+(+g.days)+'d');return p.join(' ')}
+function gUrl(g){const q=gQuery(g);const h=q?'#search/'+encodeURIComponent(q).replace(/%20/g,'+'):'#inbox';const a=String(g.acc||'0').trim();
+  if(/^\{\w+\}$/.test(a))return `https://mail.google.com/mail/u/${a}/${h}`;
+  if(a.includes('@'))return 'https://mail.google.com/mail/u/?authuser='+encodeURIComponent(a).replace('%40','@')+h;
+  return `https://mail.google.com/mail/u/${parseInt(a)||0}/${h}`}
+let GG=null,GCB=null;
+function gmailDlg(url,cb){GG=gParse(url);GCB=cb;drawGmail()}
+function gSet(k,v){GG[k]=v;drawGmail()}
+function drawGmail(){const g=GG;const ch=(k,opts)=>`<div class="chips">${opts.map(o=>`<button class="chip ${String(g[k])==String(o)?'on':''}" onclick='gSet("${k}",${JSON.stringify(o)})'>${esc(o)}</button>`).join('')}</div>`;
+  const vars=(META&&META.vars||[]).filter(v=>!['loop','rep','index'].includes(v));
+  dlg('✉ Gmail search',`${F('Account',`<div class="chips">${['0','1','2','3','4'].map(a=>`<button class="chip ${g.acc==a?'on':''}" onclick="gSet('acc','${a}')">u/${a}</button>`).join('')}
+     ${vars.map(v=>`<button class="chip ${g.acc=='{'+v+'}'?'on':''}" onclick="gSet('acc','{${v}}')">{${v}}</button>`).join('')}</div>
+     <input class="in" style="width:220px" placeholder="or email / number" value="${/^\d$/.test(g.acc)?'':esc(g.acc)}" onchange="gSet('acc',this.value||'0')">`)}
+   ${F('Folder',ch('folder',Object.keys(GF)))}${F('Tab',ch('cat',Object.keys(GC)))}
+   ${F('Only mail that is',`<div class="chips">${Object.keys(GL).map(f=>`<button class="chip ${g.flags.includes(f)?'on':''}" onclick="gFlag('${f}')">${f}</button>`).join('')}</div>`)}
+   <div class="f"><label>Words / domains</label><textarea class="ta" style="flex:1;min-height:80px" placeholder="one per line" oninput="GG.words=this.value;$('gq').textContent=gQuery(GG)">${esc(g.words)}</textarea></div>
+   ${F('Find mail with',`<div class="chips"><button class="chip ${g.any?'on':''}" onclick="gSet('any',true)">Any of them (OR)</button><button class="chip ${!g.any?'on':''}" onclick="gSet('any',false)">All of them (AND)</button></div>`)}
+   ${F('Search in',`<div class="chips"><button class="chip ${!g.sender?'on':''}" onclick="gSet('sender',false)">Anywhere in mail</button><button class="chip ${g.sender?'on':''}" onclick="gSet('sender',true)">Sender only</button></div>`)}
+   ${F('Last … days',`<input class="in n" value="${g.days}" onchange="gSet('days',+this.value||0)"> <span style="color:var(--mute)">0 = any time</span>`)}
+   <div class="read ok mono" id="gq" style="white-space:pre-wrap">${esc(gQuery(g))}</div>`,
+   `<button class="cancel" onclick="closeDlg()">Cancel</button><button class="ok" onclick="const u=gUrl(GG);closeDlg();GCB&&GCB(u)">✔ Use this link</button>`)}
+function gFlag(f){const a=GG.flags;const i=a.indexOf(f);if(i>=0)a.splice(i,1);else{a.push(f);if(f=='Unread'||f=='Read'){const o=f=='Unread'?'Read':'Unread';const j=a.indexOf(o);if(j>=0)a.splice(j,1)}}drawGmail()}
+
+// ---- timers view
+function tset(f,v){cmd('set_timer',{field:f,value:v})}
+function renderTimers(){const T=S.timers;if(!T)return;const M=META||{keys:[]};
+  const sig=JSON.stringify(T);if($('timers')._sig===sig)return;$('timers')._sig=sig;
+  const tg=(f,t)=>`<div class="tog ${T[f]?'on':''}" onclick="tset('${f}',${!T[f]})"><i></i>${t}</div>`;
+  $('timers').innerHTML=
+   sec('⌨ Key press (own timer)',tg('key_on','Press a key again and again')+
+     F('Key',`<select class="sl" onchange="tset('key',this.value)">${(M.keys||[]).map(k=>`<option ${k==T.key?'selected':''}>${esc(k)}</option>`).join('')}${(M.keys||[]).includes(T.key)?'':`<option selected>${esc(T.key)}</option>`}</select>
+       <input class="in" style="width:170px" placeholder="or any: j, ctrl+enter" onchange="if(this.value)tset('key',this.value)">`)+
+     F('Every (sec)',`<input class="in n" value="${esc(T.kmin)}" onchange="tset('kmin',this.value)">–<input class="in n" value="${esc(T.kmax)}" onchange="tset('kmax',this.value)">`)+
+     F('Stop after',`<input class="in n" value="${esc(T.limit)}" onchange="tset('limit',this.value)"> presses <span style="color:var(--mute)">(0 = no limit)</span>`))
+  +sec('🖱 Click points (each has its own timer)',tg('points_on','Click these points')+tg('restore','Put the mouse back after each click')+
+     T.points.map((p,k)=>`<div class="titem"><span class="num">${k+1}</span><span class="d">${esc(p.click||'Left')} click at (${p.x}, ${p.y}) · every ${p.min}–${p.max} s</span>
+       <button class="mini" onclick="pointDlg(${k})">✏</button><button class="mini" onclick="cmd('point_del',{i:${k}})">🗑</button></div>`).join('')+
+     `<button class="btn-add mini" onclick="addPoint()">📍 Add a point (tap it on screen)</button>`)
+  +sec('🔗 Links (open once or again and again)',tg('links_on','Open these links')+
+     T.links.map((l,k)=>`<div class="titem"><span class="num">${k+1}</span><span class="d">${esc(l.url)}<br><span style="color:var(--mute);font-size:12.5px">${l.mode=='once'?'once':'every '+l.min+'–'+l.max+' s'}${l.browser?' · '+esc(l.browser)+(l.profile_name?' · '+esc(l.profile_name):''):''}</span></span>
+       <button class="mini" onclick="linkDlg(${k})">✏</button><button class="mini" onclick="cmd('link_del',{i:${k}})">🗑</button></div>`).join('')+
+     `<button class="btn-add mini" onclick="linkDlg(-1)">＋ Add link</button>`)
+  +sec('Window',tg('hide','Hide this window while running (small Stop window)'));
+}
+async function addPoint(){const r=await job('pick');if(r.x==null)return;pointDlg(-1,{x:r.x,y:r.y,min:10,max:20,click:'Left'})}
+let PT=null,LK=null;
+function pointDlg(k,p){PT=Object.assign({k},p||S.timers.points[k]);drawPoint()}
+function drawPoint(){const p=PT;dlg('🖱 Click point',`<div class="f"><button class="btn-add mini" onclick="job('pick').then(r=>{if(r.x!=null){PT.x=r.x;PT.y=r.y;drawPoint()}})">📍 Pick the spot</button></div>
+  ${F('X / Y',`<input class="in n" value="${p.x}" oninput="PT.x=+this.value"><input class="in n" value="${p.y}" oninput="PT.y=+this.value">`)}
+  ${F('Click',`<div class="chips">${['Left','Right','Double'].map(c=>`<button class="chip ${p.click==c?'on':''}" onclick="PT.click='${c}';drawPoint()">${c}</button>`).join('')}</div>`)}
+  ${F('Every (sec)',`<input class="in n" value="${p.min}" oninput="PT.min=this.value">–<input class="in n" value="${p.max}" oninput="PT.max=this.value">`)}`,
+  `<button class="cancel" onclick="closeDlg()">Cancel</button><button class="ok" onclick="cmd('point_save',{i:PT.k,item:PT}).then(r=>{if(r&&r.ok)closeDlg()})">✔ Save</button>`)}
+function linkDlg(k){LK=Object.assign({k,url:'',mode:'once',min:0,max:0,browser:'',profile_dir:'',profile_name:'',maximize:true},k>=0?S.timers.links[k]:{});meta().then(drawLink)}
+function drawLink(msg){const l=LK,M=META;const pro=M.profiles[l.browser]||[];
+  dlg('🔗 Link',`<div class="f"><input class="in w" value="${esc(l.url)}" placeholder="https://…" oninput="LK.url=this.value"><button class="mini" style="background:#e11d48;color:#fff" onclick="gmailDlg(LK.url,u=>{LK.url=u;drawLink()})">✉ Gmail</button></div>
+  ${F('When',`<div class="chips"><button class="chip ${l.mode=='once'?'on':''}" onclick="LK.mode='once';drawLink()">Open once</button><button class="chip ${l.mode!='once'?'on':''}" onclick="LK.mode='loop';drawLink()">Repeat</button></div>`)}
+  ${l.mode!='once'?F('Every (sec)',`<input class="in n" value="${l.min}" oninput="LK.min=this.value">–<input class="in n" value="${l.max}" oninput="LK.max=this.value">`):''}
+  ${F('Open in',`<div class="chips">${[['','Default'],['Chrome','Chrome'],['Edge','Edge']].map(([v,t])=>`<button class="chip ${l.browser==v?'on':''}" onclick="LK.browser='${v}';LK.profile_dir='';LK.profile_name='';drawLink()">${t}</button>`).join('')}</div>`)}
+  ${l.browser?F('Profile',`<select class="sl" onchange="const [d,n]=this.value.split('|');LK.profile_dir=d;LK.profile_name=n"><option value="|">Last used profile</option>${pro.map(([d,n])=>`<option value="${esc(d)}|${esc(n)}" ${l.profile_dir==d?'selected':''}>${esc(n)}</option>`).join('')}</select>`):''}
+  <div class="tog ${l.maximize?'on':''}" onclick="LK.maximize=!LK.maximize;drawLink()"><i></i>⛶ Open maximized</div><div style="color:var(--bad)">${msg||''}</div>`,
+  `<button class="cancel" onclick="closeDlg()">Cancel</button><button class="ok" onclick="cmd('link_save',{i:LK.k,item:LK}).then(r=>{if(r&&r.ok)closeDlg();else drawLink(r&&r.msg)})">✔ Save</button>`)}
 
 async function poll(){
   try{const r=await fetch('/api/state',{headers:{'X-KP':TOKEN}}); if(r.status==200){S=await r.json();render()}}

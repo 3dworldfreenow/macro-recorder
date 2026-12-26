@@ -1360,6 +1360,7 @@ jobs:
             kp_new_ui_running.png
             kp_new_editor.png
             kp_new_editor_find.png
+            kp_new_timers.png
             kp_server_home.png
             kp_server_pc.png
             server/server.py

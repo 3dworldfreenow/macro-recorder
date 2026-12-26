@@ -431,6 +431,45 @@ def validate_step(st, depth=0):
     return st
 
 
+def parse_script(what, raw):
+    """'seq' or 'project' JSON text -> data (raises ValueError)."""
+    try:
+        d = json.loads(raw)
+    except ValueError as e:
+        raise ValueError(f"JSON problem: {e}")
+    if what == "seq":
+        if isinstance(d, list):
+            d = {"steps": d}
+        if not isinstance(d, dict) or "steps" not in d:
+            raise ValueError('needs { "name": …, "steps": [ … ] }')
+        check_steps(d["steps"])
+    else:
+        if isinstance(d, list):
+            d = {"seqs": d}
+        if not isinstance(d, dict) or not d.get("seqs"):
+            raise ValueError('needs { "seqs": [ … ] }')
+        for k, q in enumerate(d["seqs"], 1):
+            if not isinstance(q, dict) or "steps" not in q:
+                raise ValueError(f"sequence {k} needs \"steps\"")
+            q.setdefault("name", f"Sequence {k}")
+            q.setdefault("loops", "0")
+            check_steps(q["steps"], f"sequence {k}, step")
+    return d
+
+
+def script_seq_lines(q, k):
+    rep_ = q.get("loops", "0")
+    rep_ = "forever" if str(rep_) in ("0", "") else f"{rep_} times"
+    then = {"next": "→ next sequence",
+            "goto": f"→ sequence {q.get('then_seq', '?')}",
+            "project": f"→ open project {q.get('then_project', '?')}"
+            }.get(q.get("then"), "stop")
+    head = (f"📂 SEQUENCE {k}: {q.get('name', '')}   (repeat {rep_}, "
+            f"when finished: {then})")
+    return [head, "─" * min(len(head), 70)] + \
+        readable_lines(q.get("steps", [])) + [""]
+
+
 def web_windows():
     """hwnds of the new KeyPresser window(s) (Edge app windows)."""
     try:
@@ -501,7 +540,8 @@ class WebUI:
                         "text/html; charset=utf-8",
                         {"Set-Cookie": f"kp={ui.token}; SameSite=Strict; "
                                        f"Path=/"})
-                if path in ("/api/step", "/api/meta", "/api/job"):
+                if path in ("/api/step", "/api/meta", "/api/job", "/api/vars",
+                            "/api/projects", "/api/script", "/api/remote"):
                     if not self._authed():
                         return self._send(403, "{}")
                     q = dict(x.split("=", 1) for x in qs.split("&")
@@ -6510,7 +6550,16 @@ class App:
                          for k, v in list(vs.items())[:40]},
                 "remote": {"on": REMOTE["on"],
                            "connected": bool(r and r.connected),
-                           "live": bool(r and r.live)}}
+                           "live": bool(r and r.live)},
+                "mode": self.mode() if hasattr(self, "nb") else "sequence",
+                "timers": {"key_on": self.key_on.get(), "key": self.key.get(),
+                           "kmin": self.kmin.get(), "kmax": self.kmax.get(),
+                           "limit": self.limit.get(),
+                           "points_on": self.points_on.get(),
+                           "restore": self.restore.get(),
+                           "points": self.points,
+                           "links_on": self.links_on.get(),
+                           "links": self.links, "hide": self.hide.get()}}
 
     def _web_tick(self):
         try:
@@ -6536,6 +6585,39 @@ class App:
             return {}
         if path == "/api/job":
             return self.web_jobs.get(q.get("id", ""), {"done": False})
+        if path == "/api/vars":
+            return {"g": dict(self.gvars), "p": dict(self.pvars)}
+        if path == "/api/projects":
+            out = []
+            for nm in list_projects():
+                d = read_project(nm) or {}
+                sq = d.get("seqs") or []
+                out.append({"name": nm, "seqs": len(sq),
+                            "steps": sum(len(x.get("steps", [])) for x in sq)})
+            return {"projects": out, "current": self.project}
+        if path == "/api/script":
+            self._sync_loops()
+            what = q.get("what", "seq")
+            if what == "seq":
+                d = json.loads(json.dumps(self.seqs[self.cur]))
+                lines = script_seq_lines(d, self.cur + 1)
+            else:
+                d = {"vars": dict(self.pvars),
+                     "seqs": json.loads(json.dumps(self.seqs))}
+                lines = []
+                if d["vars"]:
+                    lines += ["🏷 Variables: " + ",  ".join(
+                        f"{k} = {v}" for k, v in d["vars"].items()), ""]
+                for k, x in enumerate(d["seqs"], 1):
+                    lines += script_seq_lines(x, k)
+            return {"json": json.dumps(d, indent=2, ensure_ascii=False),
+                    "text": "\n".join(lines)}
+        if path == "/api/remote":
+            r = self.remote
+            return {"url": REMOTE["url"], "token": REMOTE["token"],
+                    "on": REMOTE["on"], "keys": REMOTE["keys"],
+                    "connected": bool(r and r.connected),
+                    "err": (r.err if r else "")}
         profs = {}
         for b in ("Chrome", "Edge"):
             try:
@@ -6549,6 +6631,65 @@ class App:
                 "projects": list_projects(), "profiles": profs,
                 "gemini": bool(GEMINI["key"]),
                 "ai_prompt": AI_DEFAULT_PROMPT, "ai_model": AI_DEFAULT_MODEL}
+
+    def _unique_project(self, name):
+        have = {x.lower() for x in list_projects()}
+        name = safe_name(name)
+        if name.lower() not in have:
+            return name
+        k = 2
+        while f"{name} ({k})".lower() in have:
+            k += 1
+        return f"{name} ({k})"
+
+    def web_project(self, n, c):
+        if self.running():
+            return False, "Stop first"
+        name = safe_name(str(c.get("name", "")).strip())
+        if n == "project_new":
+            name = self._unique_project(name or "Project")
+            write_project(name, new_project_data())
+            return True, {"msg": f"✔ Made \u201c{name}\u201d", "name": name}
+        if name not in list_projects():
+            return False, "✖ project not found"
+        if n == "project_open":
+            self.switch_project(name, force=self.args.no_settings)
+            return True, f"📁 {name}"
+        if n == "project_copy":
+            new = self._unique_project(name + " copy")
+            shutil.copyfile(project_path(name), project_path(new))
+            return True, {"msg": f"✔ Copied to \u201c{new}\u201d", "name": new}
+        if n == "project_delete":
+            if name == self.project:
+                return False, "✖ This project is open - open another first"
+            os.remove(project_path(name))
+            return True, f"Deleted \u201c{name}\u201d"
+        if n == "project_rename":
+            new = safe_name(str(c.get("new", "")).strip())
+            if not new or new == name:
+                return False, ""
+            new = self._unique_project(new)
+            os.replace(project_path(name), project_path(new))
+            for other in list_projects():
+                d = read_project(other)
+                hit = False
+                for q in (d or {}).get("seqs", []):
+                    if q.get("then_project") == name:
+                        q["then_project"], hit = new, True
+                if hit:
+                    write_project(other, d)
+            for q in self.seqs:
+                if q.get("then_project") == name:
+                    q["then_project"] = new
+            if name == self.project:
+                self.project = new
+                try:
+                    self.proj_btn.config(text=f"📁  {new}  ▾")
+                except Exception:
+                    pass
+                self._save_settings()
+            return True, {"msg": f"✔ Renamed to \u201c{new}\u201d", "name": new}
+        return False, "unknown"
 
     def _web_min(self, on):
         """Minimize / bring back the new window (for picking on screen)."""
@@ -6610,6 +6751,29 @@ class App:
                     self._save_settings()
                 finish(gemini=bool(GEMINI["key"]))
             self.root.after(10, g)
+        elif kind == "remote_test":
+            old = dict(REMOTE)
+            snap = dict(self.rsnap)
+
+            def g():
+                try:
+                    REMOTE.update(url=str(c.get("url", "")).strip(),
+                                  token=str(c.get("token", "")).strip())
+                    _rhttp("POST", "/api/hb", snap, timeout=10)
+                    finish(ok=True, msg="✔ The server answered - it works")
+                except Exception as e:
+                    finish(ok=False, msg=f"✖ {e}")
+                finally:
+                    REMOTE.update({k: old[k] for k in ("url", "token")})
+            threading.Thread(target=g, daemon=True).start()
+        elif kind == "gemini_check":
+            def g():
+                try:
+                    n_ = len(gemini_models(str(c.get("key", "")).strip()))
+                    finish(ok=True, msg=f"✔ Key works ({n_} models)")
+                except Exception as e:
+                    finish(ok=False, msg=f"✖ {e}")
+            threading.Thread(target=g, daemon=True).start()
         elif kind == "models":
             def g():
                 try:
@@ -6668,6 +6832,112 @@ class App:
                           "test_step": self.test_step}[n])
         if n == "job":
             return self.web_job(c)
+        if n == "set_vars":
+            g_, p_ = c.get("g") or {}, c.get("p") or {}
+            for d_ in (g_, p_):
+                for k_ in d_:
+                    if not VAR_RE.match(k_):
+                        return False, f"✖ bad name \u201c{k_}\u201d"
+            self.gvars = {k_: str(v) for k_, v in g_.items()}
+            self.pvars = {k_: str(v) for k_, v in p_.items()}
+            APP_VARS.clear()
+            APP_VARS.update(self.gvars)
+            APP_VARS.update(self.pvars)
+            self._save_settings()
+            return True, "✔ Variables saved"
+        if n.startswith("project_"):
+            return self.web_project(n, c)
+        if n == "script_apply":
+            if run:
+                return busy
+            what = "seq" if c.get("what") == "seq" else "project"
+            try:
+                d = parse_script(what, str(c.get("text", "")))
+            except ValueError as e:
+                return False, f"✖ {e}"
+            self.apply_script("This sequence" if what == "seq" else
+                              "Whole project", d)
+            return True, "✔ Steps updated"
+        if n == "remote_save":
+            REMOTE.update(url=str(c.get("url", "")).strip(),
+                          token=str(c.get("token", "")).strip(),
+                          on=bool(c.get("on")), keys=bool(c.get("keys")))
+            self._save_settings()
+            if self.remote:
+                self.remote.wake.set()
+            return True, "✔ Saved"
+        if n == "gemini_save":
+            GEMINI["key"] = str(c.get("key", "")).strip()
+            self._save_settings()
+            return True, "✔ Gemini key saved" if GEMINI["key"] else \
+                "Gemini key removed"
+        if n == "set_mode":
+            if run:
+                return busy
+            if hasattr(self, "nb"):
+                self.nb.select(0 if c.get("mode") == "sequence" else 1)
+            return True, ""
+        if n == "set_timer":
+            f_, v_ = c.get("field"), c.get("value")
+            vars_ = {"key_on": self.key_on, "key": self.key,
+                     "kmin": self.kmin, "kmax": self.kmax,
+                     "limit": self.limit, "points_on": self.points_on,
+                     "restore": self.restore, "links_on": self.links_on,
+                     "hide": self.hide}
+            if f_ not in vars_:
+                return False, "unknown"
+            if f_ == "key":
+                try:
+                    parse_keys(str(v_))
+                except ValueError as e:
+                    return False, f"✖ {e}"
+            if isinstance(vars_[f_], tk.BooleanVar):
+                vars_[f_].set(bool(v_))
+            else:
+                vars_[f_].set(str(v_))
+            self._save_settings()
+            return True, ""
+        if n in ("point_save", "point_del", "link_save", "link_del"):
+            if run:
+                return busy
+            lst = self.points if n.startswith("point") else self.links
+            if n.endswith("_del"):
+                if 0 <= i < len(lst):
+                    del lst[i]
+            else:
+                it = c.get("item") or {}
+                a_, b_ = sorted((max(0.0, fnum(it.get("min"), 10)),
+                                 max(0.0, fnum(it.get("max"), 20))))
+                if n == "point_save":
+                    it = {"x": int(fnum(it.get("x"))), "y": int(fnum(it.get("y"))),
+                          "min": a_, "max": max(b_, 0.1),
+                          "click": it.get("click", "Left")}
+                else:
+                    url = fix_url(str(it.get("url", "")))
+                    if not url:
+                        return False, "✖ please enter a link"
+                    loop = it.get("mode") == "loop"
+                    if loop and b_ <= 0:
+                        return False, "✖ repeat time must be more than 0"
+                    it = {"url": url, "mode": "loop" if loop else "once",
+                          "min": a_, "max": b_,
+                          "browser": it.get("browser", ""),
+                          "profile_dir": it.get("profile_dir", ""),
+                          "profile_name": it.get("profile_name", ""),
+                          "maximize": bool(it.get("maximize", True)),
+                          "new_window": bool(it.get("new_window")),
+                          "private": bool(it.get("private"))}
+                if 0 <= i < len(lst):
+                    lst[i] = it
+                else:
+                    lst.append(it)
+            try:
+                self._refresh_points()
+                self._refresh_links()
+            except Exception:
+                pass
+            self._save_settings()
+            return True, "✔ Saved" if n.endswith("save") else "Deleted"
         if n == "save_step":
             if run:
                 return busy
@@ -6950,7 +7220,9 @@ class App:
         r = ScriptDialog(self).run()
         if not r or r[1] is None:
             return
-        what, d = r
+        self.apply_script(*r)
+
+    def apply_script(self, what, d):
         if what == "This sequence":
             q = self.seqs[self.cur]
             q["steps"] = d["steps"]

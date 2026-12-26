@@ -183,6 +183,74 @@ shot("kp_new_editor_find.png")
 subprocess.call(["taskkill", "/F", "/PID", str(p3.pid), "/T"],
                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
+print("stage 3: variables, projects, script, server, gemini, timers")
+r = api("/api/cmd", {"cmd": "set_vars", "g": {"domains": "a.com | b.com"},
+                     "p": {"user": "0-9", "last": "9"}})
+v = api("/api/vars")
+check(r["ok"] and v["p"]["last"] == "9" and v["g"]["domains"] == "a.com | b.com",
+      "variables saved (project + global)")
+r = api("/api/cmd", {"cmd": "set_vars", "g": {}, "p": {"bad name": "1"}})
+check(not r["ok"], "bad variable name refused")
+r = api("/api/cmd", {"cmd": "project_new", "name": "Web test"})
+pn = r.get("name")
+names = [x["name"] for x in api("/api/projects")["projects"]]
+check(r["ok"] and pn in names, f"new project made: {pn}")
+r = api("/api/cmd", {"cmd": "project_copy", "name": pn})
+cp = r.get("name")
+r = api("/api/cmd", {"cmd": "project_rename", "name": cp, "new": "Web test 2"})
+names = [x["name"] for x in api("/api/projects")["projects"]]
+check("Web test 2" in names and cp not in names, "copy + rename")
+for nm in (pn, "Web test 2"):
+    api("/api/cmd", {"cmd": "project_delete", "name": nm})
+names = [x["name"] for x in api("/api/projects")["projects"]]
+check(pn not in names and "Web test 2" not in names, "delete")
+sc = api("/api/script?what=seq")
+check("SEQUENCE" in sc["text"] and '"steps"' in sc["json"], "script view: readable + JSON")
+d = json.loads(sc["json"])
+d["steps"][0]["name"] = "renamed by script"
+r = api("/api/cmd", {"cmd": "script_apply", "what": "seq",
+                     "text": json.dumps(d)})
+check(r["ok"] and api("/api/state")["steps"][0]["name"] == "renamed by script",
+      "script apply changed the step")
+r = api("/api/cmd", {"cmd": "script_apply", "what": "seq", "text": "{oops"})
+check(not r["ok"], f"broken JSON refused: {r['msg'][:50]}")
+api("/api/cmd", {"cmd": "remote_save", "url": "http://127.0.0.1:1",
+                 "token": "x", "on": False, "keys": False})
+rr = api("/api/remote")
+check(rr["url"] == "http://127.0.0.1:1" and not rr["on"], "server settings saved")
+j = api("/api/cmd", {"cmd": "job", "kind": "remote_test",
+                     "url": "http://127.0.0.1:1", "token": "x"})
+for _ in range(60):
+    res = api("/api/job?id=" + j["job"])
+    if res.get("done"):
+        break
+    time.sleep(0.25)
+check(res.get("done") and not res.get("ok"), f"test connection reports: {res.get('msg')}")
+api("/api/cmd", {"cmd": "gemini_save", "key": "test-key-123"})
+check(api("/api/meta")["gemini"], "gemini key saved")
+api("/api/cmd", {"cmd": "gemini_save", "key": ""})
+check(not api("/api/meta")["gemini"], "gemini key removed")
+api("/api/cmd", {"cmd": "set_mode", "mode": "timers"})
+check(api("/api/state")["mode"] == "timers", "timers tab")
+r = api("/api/cmd", {"cmd": "set_timer", "field": "key", "value": "ctrl+j"})
+check(r["ok"] and api("/api/state")["timers"]["key"] == "ctrl+j", "timer key = ctrl+j")
+r = api("/api/cmd", {"cmd": "set_timer", "field": "key", "value": "ctrl+nope"})
+check(not r["ok"], "bad timer key refused")
+api("/api/cmd", {"cmd": "point_save", "i": -1,
+                 "item": {"x": 10, "y": 20, "min": 5, "max": 9, "click": "Right"}})
+api("/api/cmd", {"cmd": "link_save", "i": -1,
+                 "item": {"url": "example.com", "mode": "loop", "min": 60, "max": 90}})
+T = api("/api/state")["timers"]
+check(T["points"][-1]["click"] == "Right" and T["links"][-1]["url"] == "https://example.com",
+      "point + link added")
+api("/api/cmd", {"cmd": "point_del", "i": len(T["points"]) - 1})
+api("/api/cmd", {"cmd": "link_del", "i": len(T["links"]) - 1})
+T = api("/api/state")["timers"]
+check(all(p["click"] != "Right" for p in T["points"]), "point + link deleted")
+time.sleep(1)
+shot("kp_new_timers.png")
+api("/api/cmd", {"cmd": "set_mode", "mode": "sequence"})
+
 print("closing the window -> KeyPresser should close too")
 subprocess.call(["taskkill", "/F", "/IM", "msedge.exe"],
                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
