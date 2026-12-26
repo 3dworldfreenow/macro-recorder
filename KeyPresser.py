@@ -6485,6 +6485,12 @@ class App:
         self._save_settings()
         return True
 
+    def _show_main(self):
+        """Show the main window again - the new one if it's in use."""
+        if self.web_on and self.webui and self.webui.window_alive():
+            return
+        self.root.deiconify()
+
     def use_classic(self):
         self.ui_mode = "classic"
         self.web_on = False
@@ -7575,7 +7581,7 @@ class App:
             pass
         self.rec_win = None
         self.rec_rect = None
-        self.root.deiconify()
+        self._show_main()
         if not keep_result:
             self.status.set("Recording cancelled")
             return
@@ -8159,7 +8165,7 @@ class App:
                 pass
             self.mini = None
             self.mini_rect = None
-            self.root.deiconify()
+            self._show_main()
 
     # timing helpers ---------------------------------------------------
     def vnow(self):
