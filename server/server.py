@@ -32,8 +32,9 @@ LIVE_SECS = 300       # live mode switches off after 5 min without the page
 ONLINE_SECS = 45      # no heartbeat for this long = offline
 APP_CMDS = {"start", "stop", "pause", "resume", "restart_project",
             "open_project", "restart_app", "skip_step", "goto_step",
-            "next_loop", "set_var", "shot", "get_terms"}
-KEY_CMDS = {"key", "type", "click"}          # need "allow remote keyboard"
+            "next_loop", "set_var", "shot", "get_terms", "update_app",
+            "check_update"}
+KEY_CMDS = {"key", "type", "click", "scroll"}          # need "allow remote keyboard"
 
 app = Flask(__name__)
 if not os.path.exists(SECRET_FILE):
@@ -326,7 +327,9 @@ def ui_cmd(name):
         st["next_id"] += 1
         st["queue"].append({"id": cid, "cmd": cmd, **args})
         shown = {k: v for k, v in args.items() if k != "text"}
-        add_log(st, f"→ {cmd} {json.dumps(shown) if shown else ''}".strip())
+        if cmd not in ("key", "type", "scroll"):     # no log flood
+            add_log(st, f"→ {cmd} {json.dumps(shown) if shown else ''}"
+                    .strip())
         st["cond"].notify_all()
     return jsonify(id=cid)
 
@@ -406,6 +409,11 @@ input,select{font-size:16px;padding:9px;border:2px solid #d5dcf2;border-radius:1
 .running{background:#10b981}.paused{background:#f59e0b}.stopped{background:#94a3b8}
 .offline{background:#e11d48}
 .muted{color:#64748b;font-size:13px}.grid{display:grid;gap:12px}
+html,body{overflow-x:hidden}input,select{min-width:0;max-width:100%}
+.row{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
+@media(max-width:640px){main{padding:8px}.card{padding:12px;border-radius:12px}
+button{padding:9px 11px;font-size:14px}header{padding:10px 12px;gap:8px}
+input,select{font-size:16px;padding:8px}}
 """
 
 LOGIN_HTML = """<!doctype html><html><head><meta name=viewport
@@ -419,13 +427,14 @@ placeholder=Password style="width:100%"><br><br><button class=main>Login</button
 HOME_HTML = """<!doctype html><html><head><meta name=viewport
 content="width=device-width,initial-scale=1"><title>KeyPresser PCs</title>
 <style>""" + BASE_CSS + """
-.pcs{grid-template-columns:repeat(auto-fill,minmax(280px,1fr))}
+.pcs{grid-template-columns:repeat(auto-fill,minmax(min(280px,100%),1fr))}
 .pc{cursor:pointer}.pc h3{margin:0 0 6px}</style></head><body>
 <header><b>⌨ KeyPresser</b><span style="flex:1"></span><a href=/logout>Logout</a></header>
 <div class=bar></div><main>
-<div class=card><b>Your PCs</b> <span class=muted id=info></span>
-<div style="float:right"><input id=newname placeholder="New PC name">
-<button onclick=addpc()>➕ Add PC</button></div><div id=tok class=muted></div></div>
+<div class=card><div class=row><b>Your PCs</b> <span class=muted id=info></span>
+<span style="flex:1"></span><div class=row style="flex:1 1 260px;justify-content:flex-end">
+<input id=newname placeholder="New PC name" style="flex:1 1 140px">
+<button onclick=addpc()>➕ Add PC</button></div></div><div id=tok class=muted></div></div>
 <div id=list class="grid pcs"></div></main>
 <script>
 async function load(){
@@ -456,8 +465,11 @@ load(); setInterval(load,3000);
 PC_HTML = """<!doctype html><html><head><meta name=viewport
 content="width=device-width,initial-scale=1"><title>{{name}} - KeyPresser</title>
 <style>""" + BASE_CSS + """
-.two{grid-template-columns:minmax(300px,2fr) minmax(280px,1fr)}
-@media(max-width:800px){.two{grid-template-columns:1fr}}
+.two{grid-template-columns:minmax(0,2fr) minmax(0,1fr)}
+@media(max-width:800px){.two{grid-template-columns:minmax(0,1fr)}}
+.shothead{display:flex;flex-wrap:wrap;align-items:center;gap:6px}
+@media(max-width:640px){.shothead select{flex:1 1 100%;order:5}
+#livebtn{padding:8px 10px}header b{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}}
 #screen{width:100%;border-radius:10px;background:#0f172a;min-height:120px;display:block}
 #screen.click{cursor:crosshair}.keys button{margin:3px;padding:8px 11px}
 .btns button{margin:3px}#log{font-family:Consolas,monospace;font-size:12px;
@@ -465,6 +477,30 @@ white-space:pre-wrap;max-height:260px;overflow:auto;background:#0f172a;color:#cb
 padding:8px;border-radius:10px}table{width:100%;font-size:14px}
 td{padding:3px 6px;border-bottom:1px solid #eef2ff}
 .live{background:#e11d48!important;color:#fff!important}
+#fs{position:fixed;inset:0;background:#000;z-index:50;display:none;
+flex-direction:column}#fs.on{display:flex}
+#fsbar{display:flex;flex-wrap:wrap;gap:4px;align-items:center;padding:4px 6px;
+background:#0f172aee;color:#e2e8f0;font-size:13px;transition:opacity .3s}
+#fsbar i{font-style:normal}#fsbar button{padding:6px 10px;border-radius:8px;border:0;background:#334155;
+color:#fff;font-size:13px;cursor:pointer}#fsbar button.on{background:#16a34a}
+#fsbar .kb{background:#475569}#fswrap{flex:1;display:flex;align-items:center;
+justify-content:center;overflow:hidden;position:relative;touch-action:none}
+#fs #screen{max-width:100%;max-height:100%;width:auto;border-radius:0;
+object-fit:contain;min-height:0}#fs #screen.click{cursor:default}
+#fskeys{display:none;flex-wrap:wrap;gap:4px;padding:4px 6px;background:#0f172aee}
+#fskeys.on{display:flex}#fskeys button{padding:9px 12px;border-radius:8px;border:0;
+background:#334155;color:#fff;font-size:14px}#fskeys button.m.on{background:#2563eb}
+@media(max-width:700px){ #fsbar{flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none}
+#fsbar::-webkit-scrollbar,#fskeys::-webkit-scrollbar{display:none}
+#fsbar .lbl,#fsname,#fsbar>span[style]{display:none}#fsbar button{padding:8px 10px;
+font-size:15px;flex:0 0 auto}#fsinfo{display:inline!important;flex:0 0 auto;font-size:12px}
+#fskeys{flex-wrap:nowrap;overflow-x:auto}#fskeys button{flex:0 0 auto}}
+#fsin{position:absolute;opacity:0;left:0;top:0;width:1px;height:1px;border:0}
+#fsmsg{position:absolute;left:50%;top:12px;transform:translateX(-50%);
+background:#000c;color:#fff;padding:6px 12px;border-radius:8px;font-size:13px;
+pointer-events:none;display:none}#ring{position:absolute;width:26px;height:26px;
+border:3px solid #22c55e;border-radius:50%;pointer-events:none;display:none;
+transform:translate(-50%,-50%)}
 </style></head><body>
 <header><a href=/>⬅</a><b>{{name}}</b><span id=badge></span><span style="flex:1"></span>
 <button id=livebtn onclick=toggleLive()>⚡ Live</button></header><div class=bar></div>
@@ -473,7 +509,7 @@ td{padding:3px 6px;border-bottom:1px solid #eef2ff}
  <div class=card><div id=head style="font-size:18px;font-weight:600"></div>
   <div id=step class=muted></div><div id=read class=muted></div>
   <div id=err style="color:#e11d48"></div></div>
- <div class=card><div style="display:flex;align-items:center;gap:8px">
+ <div class=card><div class=shothead>
   <b>📺 Screen</b><span id=shotinfo class=muted></span><span style="flex:1"></span>
   <select id=every onchange="cmd('shot',{every:+this.value})">
    <option value=0.0334>🎬 30 per second (max)</option><option value=0.0667>15 per second</option>
@@ -481,7 +517,8 @@ td{padding:3px 6px;border-bottom:1px solid #eef2ff}
    <option value=0.25>⚡ 4 per second</option><option value=0.5>2 per second</option>
    <option value=1 selected>every 1 s</option><option value=2>every 2 s</option>
    <option value=5>every 5 s</option><option value=0>only when it changes</option></select>
-  <button onclick="cmd('shot')">📸 Now</button></div><br>
+  <button onclick="cmd('shot')">📸 Now</button>
+  <button class=main onclick="fsOpen()">⛶ Full screen</button></div><br>
   <img id=screen alt="No picture yet - turn on ⚡ Live or tap 📸 Now">
   <div class=muted id=clickinfo></div></div>
  <div class=card><b>⌨ Remote keyboard</b> <span id=kbinfo class=muted></span>
@@ -510,6 +547,7 @@ td{padding:3px 6px;border-bottom:1px solid #eef2ff}
   <button onclick="cmd('next_loop')">🔄 Next loop</button>
   <button onclick="gotoStep()">↩ Go to step…</button>
   <button onclick="if(confirm('Restart KeyPresser on this PC?'))cmd('restart_app')">♻ Restart app</button>
+  <button id=updb onclick="if(confirm('Update KeyPresser on this PC to the newest version? It closes and opens again.'))cmd('update_app')">⬆ Update app</button>
   </div><div style="display:flex;gap:6px;margin-top:8px">
   <select id=proj style="flex:1"></select>
   <button class=main onclick="cmd('open_project',{name:document.getElementById('proj').value})">📁 Open & start</button></div>
@@ -521,6 +559,30 @@ td{padding:3px 6px;border-bottom:1px solid #eef2ff}
   <div id=counts class=muted></div></div>
  <div class=card><b>Log</b><div id=log></div></div>
 </div></div></main>
+<div id=fs><div id=fsbar>
+ <b id=fsname></b><span id=fsinfo style="opacity:.8"></span><span style="flex:1"></span>
+ <button id=fskb onclick="fsKb()">⌨ <span class=lbl>Keyboard: </span><i>OFF</i></button>
+ <button id=fsmouse onclick="fsMouse()">🖱 <span class=lbl>Mouse: </span><i>OFF</i></button>
+ <button onclick="fsKeysBar()">🔣<span class=lbl> Keys</span></button>
+ <button onclick="fsPhoneKb()" title="Phone / tablet keyboard">📱<span class=lbl> Type</span></button>
+ <select id=fsevery onchange="every_set(this.value)" style="padding:5px;border-radius:8px;min-width:74px;flex:0 0 auto">
+  <option value=0.0334>30/s</option><option value=0.0667>15/s</option>
+  <option value=0.1>10/s</option><option value=0.25>4/s</option><option value=1>1/s</option></select>
+ <button onclick="fsClose()">✕<span class=lbl> Exit</span></button></div>
+ <div id=fskeys>
+  <button class=m data-m=ctrl onclick="mod(this)">Ctrl</button><button class=m data-m=shift onclick="mod(this)">Shift</button>
+  <button class=m data-m=alt onclick="mod(this)">Alt</button><button class=m data-m=win onclick="mod(this)">Win</button>
+  <button onclick="vk('esc')">Esc</button><button onclick="vk('tab')">Tab</button><button onclick="vk('enter')">Enter</button>
+  <button onclick="vk('backspace')">⌫</button><button onclick="vk('delete')">Del</button>
+  <button onclick="vk('up')">↑</button><button onclick="vk('down')">↓</button><button onclick="vk('left')">←</button>
+  <button onclick="vk('right')">→</button><button onclick="vk('home')">Home</button><button onclick="vk('end')">End</button>
+  <button onclick="vk('pageup')">PgUp</button><button onclick="vk('pagedown')">PgDn</button>
+  <button onclick="vk('f5')">F5</button><button onclick="vk('alt+tab')">Alt+Tab</button><button onclick="vk('ctrl+c')">Ctrl+C</button>
+  <button onclick="vk('ctrl+v')">Ctrl+V</button><button onclick="vk('ctrl+a')">Ctrl+A</button><button onclick="vk('ctrl+z')">Ctrl+Z</button>
+  <button onclick="vk('win+d')">Win+D</button><button onclick="fsRight=!fsRight;this.classList.toggle('on',fsRight)">Right-click next tap</button>
+ </div>
+ <div id=fswrap><div id=fsmsg></div><div id=ring></div><input id=fsin autocomplete=off autocapitalize=off spellcheck=false></div>
+</div>
 <script>
 const NAME={{name|tojson}}; const B='/ui/pc/'+encodeURIComponent(NAME);
 let live=false, S={}, lastShot=0;
@@ -542,7 +604,7 @@ async function toggleLive(){live=!live; await api('/live',{method:'POST',
 function paint(){document.getElementById('livebtn').className=live?'live':'';
  document.getElementById('livebtn').textContent=live?'⚡ LIVE (tap to stop)':'⚡ Live'}
 const img=document.getElementById('screen');
-img.addEventListener('click',e=>{ if(!S.keys_allowed)return;
+img.addEventListener('click',e=>{ if(fsOn||!S.keys_allowed)return;
  const r=img.getBoundingClientRect(); const fx=(e.clientX-r.left)/r.width, fy=(e.clientY-r.top)/r.height;
  if(confirm('Click on the PC here?'))cmd('click',{fx:fx,fy:fy})});
 async function tick(){
@@ -586,6 +648,108 @@ async function screenLoop(){ if(looping)return; looping=true;
  looping=false;}
 setInterval(()=>{if(live)screenLoop();else useStream()},500);
 img.addEventListener('error',()=>{if(streaming){streaming=false;setTimeout(useStream,1000)}});
+// ---------- ⛶ full screen live + remote keyboard / mouse
+let fsOn=false, kbOn=false, mouseOn=false, fsRight=false, mods={}, tbuf='', tTimer=null, home=null;
+function send(c,args){ // fire-and-forget, keeps order on the PC
+ return fetch(B+'/cmd',{method:'POST',headers:{'Content-Type':'application/json'},
+  body:JSON.stringify(Object.assign({cmd:c},args||{}))}).catch(()=>{})}
+function fsMsg(t,ms){const m=document.getElementById('fsmsg');m.textContent=t;m.style.display='block';
+ clearTimeout(m._t);m._t=setTimeout(()=>m.style.display='none',ms||1500)}
+function every_set(v){document.getElementById('every').value=v;cmd('shot',{every:+v})}
+async function fsOpen(){const fs=document.getElementById('fs');
+ home=img.parentNode; document.getElementById('fswrap').prepend(img); fs.classList.add('on'); fsOn=true;
+ document.getElementById('fsname').textContent=NAME+'  ';
+ const e=document.getElementById('every'); if(+e.value>0.25){e.value='0.1'}
+ document.getElementById('fsevery').value=e.value;
+ if(!live)await toggleLive(); else cmd('shot',{every:+e.value});
+ try{await fs.requestFullscreen({navigationUI:'hide'})}catch(_){}
+ if(!S.keys_allowed)fsMsg('⌨ Remote keyboard is OFF on this PC - turn it on in KeyPresser → ☁ Connect → Allow remote keyboard',5000);
+ else fsMsg('Turn on ⌨ Keyboard or 🖱 Mouse to control the PC',2500); fsPaint()}
+function fsClose(){fsOn=false; if(kbOn)fsKb(); mouseOn=false; document.getElementById('fs').classList.remove('on');
+ if(home)home.insertBefore(img,document.getElementById('clickinfo'));
+ if(document.fullscreenElement)document.exitFullscreen().catch(()=>{}); fsPaint()}
+document.addEventListener('fullscreenchange',()=>{if(!document.fullscreenElement&&fsOn&&!kbOn)fsClose()});
+async function fsKb(){kbOn=!kbOn;
+ if(kbOn&&!S.keys_allowed){kbOn=false;fsMsg('Remote keyboard is OFF on this PC (KeyPresser → ☁ Connect → Allow)',4000)}
+ try{if(kbOn&&navigator.keyboard&&navigator.keyboard.lock)await navigator.keyboard.lock();
+  else if(navigator.keyboard&&navigator.keyboard.unlock)navigator.keyboard.unlock()}catch(_){}
+ if(kbOn)fsMsg('⌨ Your keys now go to the PC'+(navigator.keyboard&&navigator.keyboard.lock?' (hold Esc to leave full screen)':''),2500);
+ fsPaint()}
+function fsMouse(){mouseOn=!mouseOn;
+ if(mouseOn&&!S.keys_allowed){mouseOn=false;fsMsg('Remote mouse is OFF on this PC (KeyPresser → ☁ Connect → Allow)',4000)}
+ else if(mouseOn)fsMsg('🖱 Tap = click · double tap = double click · long press = right click · wheel / two fingers = scroll',3500);
+ fsPaint()}
+function fsKeysBar(){document.getElementById('fskeys').classList.toggle('on')}
+function fsPhoneKb(){if(!S.keys_allowed){fsMsg('Remote keyboard is OFF on this PC',3000);return}
+ const i=document.getElementById('fsin'); i.value=''; i.focus(); fsMsg('Type - letters go to the PC',2000)}
+function fsPaint(){const b=document.getElementById('fskb');b.querySelector('i').textContent=kbOn?'ON':'OFF';b.classList.toggle('on',kbOn);
+ const m=document.getElementById('fsmouse');m.querySelector('i').textContent=mouseOn?'ON':'OFF';m.classList.toggle('on',mouseOn);
+ img.style.cursor=mouseOn?'crosshair':'default';
+ document.getElementById('fswrap').style.touchAction=mouseOn?'none':'pinch-zoom'}
+function mod(b){const k=b.dataset.m;mods[k]=!mods[k];b.classList.toggle('on',mods[k])}
+function useMods(k){const pre=['ctrl','shift','alt','win'].filter(m=>mods[m]);
+ if(pre.length){mods={};document.querySelectorAll('#fskeys .m').forEach(b=>b.classList.remove('on'))}
+ return pre.concat([k]).join('+')}
+function vk(k){flushType(); if(!S.keys_allowed){fsMsg('Remote keyboard is OFF on this PC',3000);return}
+ send('key',{key:useMods(k)}); fsMsg('⌨ '+k,600)}
+function flushType(){clearTimeout(tTimer); if(tbuf){send('type',{text:tbuf}); tbuf=''}}
+function typeChar(ch){tbuf+=ch; clearTimeout(tTimer); tTimer=setTimeout(flushType,60)}
+const KMAP={Enter:'enter',Tab:'tab',Escape:'esc',Backspace:'backspace',Delete:'delete',Insert:'insert',
+ ArrowUp:'up',ArrowDown:'down',ArrowLeft:'left',ArrowRight:'right',Home:'home',End:'end',
+ PageUp:'pageup',PageDown:'pagedown',CapsLock:'capslock',ContextMenu:'menu',PrintScreen:'printscreen'};
+let escT=0;
+document.addEventListener('keydown',e=>{
+ if(!fsOn)return; if(e.target&&e.target.id=='fsin')return;
+ if(!kbOn){if(e.key=='Escape')fsClose();return}
+ e.preventDefault(); e.stopPropagation();
+ if(e.key=='Escape'){if(!escT)escT=Date.now(); else if(Date.now()-escT>900){escT=0;fsClose();return}}
+ if(['Control','Shift','Alt','Meta','OS'].includes(e.key))return;
+ let k=KMAP[e.key]||(/^F\\d{1,2}$/.test(e.key)?e.key.toLowerCase():null);
+ const anyMod=e.ctrlKey||e.altKey||e.metaKey;
+ if(!k&&e.key==' '&&anyMod)k='space';
+ if(!k&&e.key.length==1&&!anyMod){typeChar(e.key);return}
+ if(!k&&e.key.length==1){k=(e.code&&/^Key[A-Z]$/.test(e.code))?e.code.slice(3).toLowerCase():
+   (e.code&&/^Digit\\d$/.test(e.code))?e.code.slice(5):e.key.toLowerCase()}
+ if(!k)return; flushType();
+ const pre=[];if(e.ctrlKey)pre.push('ctrl');if(e.altKey)pre.push('alt');if(e.shiftKey&&(KMAP[e.key]||anyMod))pre.push('shift');if(e.metaKey)pre.push('win');
+ send('key',{key:pre.concat([k]).join('+')})},true);
+document.addEventListener('keyup',e=>{if(e.key=='Escape')escT=0},true);
+const fsin=document.getElementById('fsin');
+fsin.addEventListener('beforeinput',e=>{
+ if(e.inputType=='deleteContentBackward'){e.preventDefault();flushType();send('key',{key:'backspace'})}
+ else if(e.inputType=='insertLineBreak'||e.inputType=='insertParagraph'){e.preventDefault();flushType();send('key',{key:'enter'})}});
+fsin.addEventListener('input',()=>{if(fsin.value){typeChar(fsin.value);fsin.value=''}});
+fsin.addEventListener('keydown',e=>{if(e.key=='Enter'){e.preventDefault();flushType();send('key',{key:'enter'})}
+ else if(e.key=='Backspace'&&!fsin.value){e.preventDefault();flushType();send('key',{key:'backspace'})}});
+function pos(e){const r=img.getBoundingClientRect(); // object-fit: contain
+ const nw=img.naturalWidth||r.width, nh=img.naturalHeight||r.height; const s=Math.min(r.width/nw,r.height/nh);
+ const w=nw*s,h=nh*s,ox=r.left+(r.width-w)/2,oy=r.top+(r.height-h)/2;
+ const fx=(e.clientX-ox)/w, fy=(e.clientY-oy)/h; if(fx<0||fy<0||fx>1||fy>1)return null;
+ return {fx:+fx.toFixed(4),fy:+fy.toFixed(4)}}
+function ring(e,color){const g=document.getElementById('ring'),w=document.getElementById('fswrap').getBoundingClientRect();
+ g.style.left=(e.clientX-w.left)+'px';g.style.top=(e.clientY-w.top)+'px';g.style.borderColor=color||'#22c55e';
+ g.style.display='block';clearTimeout(g._t);g._t=setTimeout(()=>g.style.display='none',400)}
+let pd=null, lastTap=0, tapTimer=null, lpTimer=null;
+img.addEventListener('pointerdown',e=>{if(!fsOn||!mouseOn)return; e.preventDefault();
+ pd={x:e.clientX,y:e.clientY,t:Date.now(),e:e,moved:false,lp:false};
+ lpTimer=setTimeout(()=>{if(pd&&!pd.moved){pd.lp=true;const p=pos(pd.e);if(p){ring(pd.e,'#f59e0b');send('click',Object.assign({button:'right'},p))}}},600)});
+img.addEventListener('pointermove',e=>{if(!pd)return; const dy=e.clientY-pd.y;
+ if(Math.abs(dy)>12||Math.abs(e.clientX-pd.x)>12){pd.moved=true;clearTimeout(lpTimer)}
+ if(e.pointerType=='touch'&&pd.moved&&Math.abs(dy)>30){const p=pos(pd.e)||{};
+  send('scroll',Object.assign({dy:dy>0?3:-3},p));pd.y=e.clientY}});
+img.addEventListener('pointerup',e=>{clearTimeout(lpTimer); if(!pd)return; const d=pd; pd=null;
+ if(d.moved||d.lp)return; const p=pos(e); if(!p)return; flushType();
+ if(fsRight){fsRight=false;document.querySelectorAll('#fskeys button.on:not(.m)').forEach(b=>b.classList.remove('on'));
+  ring(e,'#f59e0b');send('click',Object.assign({button:'right'},p));return}
+ const now=Date.now();
+ if(now-lastTap<350){clearTimeout(tapTimer);lastTap=0;ring(e,'#2563eb');send('click',Object.assign({button:'double'},p));return}
+ lastTap=now; ring(e); tapTimer=setTimeout(()=>send('click',Object.assign({button:'left'},p)),250)});
+img.addEventListener('contextmenu',e=>{if(fsOn)e.preventDefault()});
+document.getElementById('fswrap').addEventListener('wheel',e=>{if(!fsOn||!mouseOn)return;e.preventDefault();
+ const p=pos(e)||{}; send('scroll',Object.assign({dy:e.deltaY>0?-3:3},p))},{passive:false});
+setInterval(()=>{if(!fsOn)return; const age=S.shot_time?Math.max(0,Date.now()/1000-S.shot_time):null;
+ document.getElementById('fsinfo').textContent=(S.online?'':'offline · ')+(live?(streaming?S.fps:fps).toFixed(1)+' pictures/s':'')+(age!=null&&age>3?' · picture '+Math.round(age)+' s old':'');
+ const bar=document.getElementById('fsbar');},700);
 paint(); tick(); setInterval(tick,1000);
 </script></body></html>"""
 

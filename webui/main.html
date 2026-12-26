@@ -29,6 +29,8 @@ header:after{content:"";position:absolute;left:0;right:0;bottom:-4px;height:4px;
 background:linear-gradient(90deg,#4f46e5,#7c3aed,#db2777,#f97316)}
 header .logo{font-weight:800;font-size:18px;letter-spacing:.2px;margin-right:4px}
 .hbtn{background:#ffffff1f;color:#fff;padding:8px 12px}
+.hbtn.upd{background:linear-gradient(135deg,#22c55e,#16a34a);font-weight:700;animation:pulse 2s infinite}
+@keyframes pulse{50%{box-shadow:0 0 0 6px #22c55e33}}
 .hbtn:hover{background:#ffffff33}.grow{flex:1}
 .pill{display:inline-flex;align-items:center;gap:6px;background:#ffffff1f;border-radius:999px;
 padding:6px 12px;font-weight:600}
@@ -194,7 +196,8 @@ text-overflow:ellipsis;white-space:nowrap}
   <button class="hbtn" onclick="scriptDlg()" title="Steps as text">📝</button>
   <button class="hbtn cloud" id="cloud" onclick="connectDlg()">☁</button>
   <button class="hbtn" onclick="theme()" title="Light / dark">◐</button>
-  <button class="hbtn" onclick="menu(event,[['🗔 Classic window','classic'],['⌨ Touch keyboard','keyboard']])">⋯</button>
+  <button class="hbtn upd" id="updbtn" style="display:none" onclick="updDlg()">🆕 Update</button>
+  <button class="hbtn" onclick="menu(event,[['🗔 Classic window','classic'],['⌨ Touch keyboard','keyboard'],['⬆ Check for updates','check_update']])">⋯</button>
 </header>
 <main>
   <section class="card list" id="timersview" style="display:none"><div class="timers" id="timers"></div></section>
@@ -266,7 +269,15 @@ function setLoops(v){cmd('set_loops',{value:String(Math.max(0,+v||0))})}
 function delay(d){const v=Math.max(0,(+$('delay').value||0)+d);$('delay').value=v;setDelay(v)}
 function setDelay(v){cmd('set_delay',{value:String(Math.max(0,+v||0))})}
 
+function updDlg(){const u=S.update||{};
+  dlg('🆕 New KeyPresser',`<p>You have <b>${esc(S.version||'')}</b>. Build <b>${esc(String(u.build||''))}</b> is ready.</p>
+  ${u.notes?`<p style="color:var(--mute)">${esc(u.notes)}</p>`:''}
+  <p style="color:var(--mute);font-size:13px">It downloads, closes KeyPresser, puts the new files in place and opens it again (about 20 seconds). Your projects and settings stay.</p>`,
+  `<button class="ghost" onclick="closeDlg()">Later</button><button class="ok" onclick="closeDlg();cmd('update_now')">⬆ Update now</button>`)}
 function render(){
+  const ub=$('updbtn');
+  if(S.updating!=null){ub.style.display='';ub.textContent='⬆ '+Math.round(S.updating*100)+'%';ub.onclick=null}
+  else{ub.style.display=S.update?'':'none';ub.textContent='🆕 Update';ub.onclick=updDlg}
   // project + sequences
   const p=$('proj');
   if(p._sig!==S.projects.join('|')+S.project){p.innerHTML=S.projects.map(x=>`<option${x==S.project?' selected':''}>${esc(x)}</option>`).join('');p._sig=S.projects.join('|')+S.project}

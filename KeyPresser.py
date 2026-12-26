@@ -643,7 +643,82 @@ class WebUI:
         except Exception:
             pass
 # ------------------------------------------------------------ ☁ remote server
-APP_VERSION = "2.0"
+APP_BUILD = 0            # set by the build (GitHub run number)
+APP_VERSION = f"2.0.{APP_BUILD}" if APP_BUILD else "2.0"
+UPDATE_BASE = os.environ.get(
+    "KP_UPDATE_URL",
+    "https://github.com/3dworldfreenow/macro-recorder/releases/download/"
+    "keypresser")
+
+
+def _download(url, path, timeout=60, progress=None):
+    import urllib.request
+    req = urllib.request.Request(url, headers={"User-Agent": "KeyPresser"})
+    with urllib.request.urlopen(req, timeout=timeout) as r, \
+            open(path, "wb") as f:
+        total = int(r.headers.get("Content-Length") or 0)
+        got = 0
+        while True:
+            b = r.read(256 * 1024)
+            if not b:
+                break
+            f.write(b)
+            got += len(b)
+            if progress and total:
+                progress(got / total)
+
+
+def update_info():
+    """{'build': N, ...} of the newest KeyPresser on GitHub."""
+    import urllib.request
+    req = urllib.request.Request(UPDATE_BASE + "/version.json",
+                                 headers={"User-Agent": "KeyPresser"})
+    with urllib.request.urlopen(req, timeout=20) as r:
+        return json.loads(r.read().decode("utf-8"))
+
+
+def install_update(progress=None):
+    """Download the new version and start a small helper that swaps the
+    files when KeyPresser has closed, then starts it again.
+    Projects and settings are kept. Returns the helper's path."""
+    import tempfile
+    import zipfile
+    if not getattr(sys, "frozen", False):
+        raise RuntimeError("updates work in the .exe only")
+    exe = sys.executable
+    folder = os.path.isdir(os.path.join(BASE_DIR, "_internal"))
+    work = os.path.join(tempfile.gettempdir(), "KeyPresserUpdate")
+    shutil.rmtree(work, ignore_errors=True)
+    os.makedirs(work, exist_ok=True)
+    args = " ".join(f'"{a}"' for a in sys.argv[1:]
+                    if a not in ("--start", "--self-update"))
+    bat = os.path.join(work, "update.bat")
+    if folder:
+        z = os.path.join(work, "KeyPresser.zip")
+        _download(UPDATE_BASE + "/KeyPresser.zip", z, 300, progress)
+        with zipfile.ZipFile(z) as zf:
+            zf.extractall(os.path.join(work, "new"))
+        src = os.path.join(work, "new", "KeyPresser")
+        if not os.path.isfile(os.path.join(src, "KeyPresser.exe")):
+            raise RuntimeError("the download looks broken - try again")
+        copy = (f'robocopy "{src}" "{BASE_DIR}" /E /R:5 /W:1 /NFL /NDL /NJH '
+                f'/NJS /NP /XF keypresser_settings.json /XD projects >nul')
+    else:
+        new = os.path.join(work, "KeyPresser.exe")
+        _download(UPDATE_BASE + "/KeyPresser.exe", new, 300, progress)
+        copy = (f'for /l %%i in (1,1,30) do (move /Y "{new}" "{exe}" >nul '
+                f'2>&1 && goto moved || ping -n 2 127.0.0.1 >nul)\n:moved')
+    pid = os.getpid()
+    with open(bat, "w", encoding="oem", errors="replace") as f:
+        f.write(f"""@echo off
+:wait
+tasklist /FI "PID eq {pid}" 2>nul | find "{pid}" >nul && (ping -n 2 127.0.0.1 >nul & goto wait)
+{copy}
+start "" "{exe}" {args}
+""")
+    subprocess.Popen(["cmd", "/c", bat], creationflags=0x08000000,
+                     close_fds=True)                 # CREATE_NO_WINDOW
+    return bat
 REMOTE = {"url": "", "token": "", "on": False, "keys": False}
 
 
@@ -671,14 +746,28 @@ def _rhttp(method, path, body=None, raw=None, timeout=20, ctype=None):
 STREAM_STATS = {"cap": 0.0, "enc": 0.0, "up": 0.0, "n": 0}
 
 
+_FAST_T = {}
+
+
+def _fast_method():
+    """Try both ways to grab the screen a few times, then keep the faster
+    one (PCs differ a lot: GPU drivers, VMs, remote desktop)."""
+    a, b = _FAST_T.get("copy", []), _FAST_T.get("stretch", [])
+    if len(a) < 4 or len(b) < 4:
+        return "copy" if len(a) <= len(b) else "stretch"
+    return "copy" if sorted(a)[len(a) // 2] < sorted(b)[len(b) // 2] \
+        else "stretch"
+
+
 def screen_jpeg(maxw=960, quality=45, fast=False):
     """Whole screen as a small JPEG (bytes, 'WxH')."""
     from PIL import Image
     vx, vy, vw, vh = virtual_screen()
     scale = min(1.0, maxw / float(vw))
     t0 = time.perf_counter()
-    if fast:
-        # copy 1:1 (fastest on most PCs), shrink in memory
+    meth = _fast_method() if fast else ""
+    if meth == "copy":
+        # copy 1:1, shrink in memory
         raw, W, H = _grab_bgra(vx, vy, vw, vh, 1, True)
         t1 = time.perf_counter()
         img = Image.frombuffer("RGB", (W, H), raw, "raw", "BGRX", 0, 1)
@@ -694,6 +783,9 @@ def screen_jpeg(maxw=960, quality=45, fast=False):
     img.save(out, "JPEG", quality=quality, optimize=False)
     if fast:
         a = 0.2
+        lst = _FAST_T.setdefault(meth, [])
+        lst.append(time.perf_counter() - t0)
+        del lst[:-20]
         STREAM_STATS["cap"] += a * ((t1 - t0) * 1000 - STREAM_STATS["cap"])
         STREAM_STATS["enc"] += a * ((time.perf_counter() - t1) * 1000 -
                                     STREAM_STATS["enc"])
@@ -716,9 +808,10 @@ class RemoteClient:
         self.wake = threading.Event()
         self.frame, self.frame_taken, self.frame_sent_t = None, 0, 0
         self.frame_lock = threading.Lock()
+        self.inq = queue.Queue()
         for fn in (self._hb_loop, self._live_loop, self._shot_loop,
-                   self._stream_cap, self._stream_up, self._stream_up,
-                   self._stream_up):
+                   self._stream_cap, self._stream_cap, self._stream_up,
+                   self._stream_up, self._stream_up, self._input_loop):
             threading.Thread(target=fn, daemon=True).start()
 
     # -- loops
@@ -842,12 +935,13 @@ class RemoteClient:
                 time.sleep(0.3)
 
     def _stream_cap(self):
-        """Captures pictures at the chosen speed for the uploaders."""
+        """Captures pictures at the chosen speed for the uploaders
+        (two of these run side by side, each at half the speed)."""
         last_h = None
         while True:
-            iv = self.shot_every
+            iv = self.shot_every * 2
             if not (self.live and REMOTE["on"] and self.connected and
-                    0 < iv <= 0.1):
+                    0 < iv <= 0.2):
                 time.sleep(0.05)
                 continue
             t0 = time.time()
@@ -859,7 +953,8 @@ class RemoteClient:
                     last_h = h
                     self.frame_sent_t = t0
                     with self.frame_lock:
-                        self.frame = (t0, img, size)
+                        if not self.frame or self.frame[0] < t0:
+                            self.frame = (t0, img, size)
             except Exception as e:
                 self.err = f"screenshot: {e}"
                 time.sleep(0.5)
@@ -875,7 +970,16 @@ class RemoteClient:
             self.shot_now = True
             self.wake.set()
         for c in r.get("cmds") or []:
-            threading.Thread(target=self._run, args=(c,), daemon=True).start()
+            if c.get("cmd") in ("key", "type", "click", "scroll"):
+                self.inq.put(c)              # keys stay in order, one by one
+            else:
+                threading.Thread(target=self._run, args=(c,),
+                                 daemon=True).start()
+
+    def _input_loop(self):
+        while True:
+            c = self.inq.get()
+            self._run(c)
 
     def _ack(self, c, ok, msg=""):
         try:
@@ -889,7 +993,7 @@ class RemoteClient:
         n = c.get("cmd", "")
         a = self.app
         try:
-            if n in ("key", "type", "click"):
+            if n in ("key", "type", "click", "scroll"):
                 if not REMOTE["keys"]:
                     return self._ack(c, False, "remote keyboard is OFF on "
                                      "this PC (☁ Connect → Allow)")
@@ -907,17 +1011,33 @@ class RemoteClient:
                     elif n == "type":
                         a.kbc.type(str(c.get("text", "")))
                         msg = f"{len(str(c.get('text', '')))} letters"
+                    elif n == "scroll":
+                        dy = max(-30, min(30, int(c.get("dy", 0))))
+                        if "fx" in c:
+                            vx, vy, vw, vh = virtual_screen()
+                            a.msc.position = (
+                                int(vx + float(c.get("fx", 0)) * vw),
+                                int(vy + float(c.get("fy", 0)) * vh))
+                        a.msc.scroll(0, dy)
+                        msg = f"scroll {dy}"
                     else:
                         vx, vy, vw, vh = virtual_screen()
                         x = int(vx + float(c.get("fx", 0)) * vw)
                         y = int(vy + float(c.get("fy", 0)) * vh)
                         a.msc.position = (x, y)
                         time.sleep(0.05)
-                        a.msc.click(Button.left, 1)
-                        msg = f"at {x},{y}"
+                        b = str(c.get("button", "left")).lower()
+                        if b == "move":
+                            msg = f"mouse to {x},{y}"
+                        else:
+                            a.msc.click(Button.right if b == "right"
+                                        else Button.left,
+                                        2 if b == "double" else 1)
+                            msg = f"{b} click at {x},{y}"
                 finally:
                     a.sending = False
-                a.log(f"remote {n} {msg}")
+                if n != "key" and n != "type":
+                    a.log(f"remote {n} {msg}")
                 self.shot_now = self.live
                 return self._ack(c, True, msg)
             if n == "shot":
@@ -1681,8 +1801,13 @@ def pick_on_screen(root, on_done, hide=()):
 # ====================================================================
 # reading text on screen (Windows text first, then Windows OCR)
 # ====================================================================
-def _grab_bgra(x, y, w, h, scale=1, fast=False):
-    """Screen pixels of a box as BGRA bytes (no extra libraries)."""
+_GDI = {}
+
+
+def _gdi():
+    """Win32 screen-copy functions, set up once."""
+    if _GDI:
+        return _GDI
     from ctypes import wintypes as wt
     u, g = ctypes.windll.user32, ctypes.windll.gdi32
     u.GetDC.restype = wt.HDC
@@ -1690,15 +1815,17 @@ def _grab_bgra(x, y, w, h, scale=1, fast=False):
     u.ReleaseDC.argtypes = [wt.HWND, wt.HDC]
     g.CreateCompatibleDC.restype = wt.HDC
     g.CreateCompatibleDC.argtypes = [wt.HDC]
-    g.CreateCompatibleBitmap.restype = wt.HBITMAP
-    g.CreateCompatibleBitmap.argtypes = [wt.HDC, ctypes.c_int, ctypes.c_int]
+    g.CreateDIBSection.restype = wt.HBITMAP
+    g.CreateDIBSection.argtypes = [wt.HDC, ctypes.c_void_p, wt.UINT,
+                                   ctypes.POINTER(ctypes.c_void_p),
+                                   wt.HANDLE, wt.DWORD]
     g.SelectObject.restype = wt.HGDIOBJ
     g.SelectObject.argtypes = [wt.HDC, wt.HGDIOBJ]
     g.StretchBlt.argtypes = [wt.HDC] + [ctypes.c_int] * 4 + [wt.HDC] + \
         [ctypes.c_int] * 4 + [wt.DWORD]
+    g.BitBlt.argtypes = [wt.HDC] + [ctypes.c_int] * 4 + [wt.HDC] + \
+        [ctypes.c_int] * 2 + [wt.DWORD]
     g.SetStretchBltMode.argtypes = [wt.HDC, ctypes.c_int]
-    g.GetDIBits.argtypes = [wt.HDC, wt.HBITMAP, wt.UINT, wt.UINT,
-                            ctypes.c_void_p, ctypes.c_void_p, wt.UINT]
     g.DeleteObject.argtypes = [wt.HGDIOBJ]
     g.DeleteDC.argtypes = [wt.HDC]
 
@@ -1711,26 +1838,40 @@ def _grab_bgra(x, y, w, h, scale=1, fast=False):
                     ("biXPelsPerMeter", ctypes.c_int32),
                     ("biYPelsPerMeter", ctypes.c_int32),
                     ("biClrUsed", ctypes.c_uint32),
-                    ("biClrImportant", ctypes.c_uint32)]
+                    ("biClrImportant", ctypes.c_uint32),
+                    ("pad", ctypes.c_uint32 * 4)]
+    _GDI.update(u=u, g=g, BMIH=BMIH)
+    return _GDI
 
-    W, H = int(w * scale), int(h * scale)
+
+def _grab_bgra(x, y, w, h, scale=1, fast=False):
+    """Screen pixels of a box as BGRA bytes (no extra libraries).
+    Copies straight into a DIB section (no extra colour conversion)."""
+    d = _gdi()
+    u, g = d["u"], d["g"]
+    W, H = max(1, int(w * scale)), max(1, int(h * scale))
     sdc = u.GetDC(None)
     mdc = g.CreateCompatibleDC(sdc)
-    bmp = g.CreateCompatibleBitmap(sdc, W, H)
-    old = g.SelectObject(mdc, bmp)
-    g.SetStretchBltMode(mdc, 3 if fast else 4)      # 3 = fast, 4 = smooth
-    g.StretchBlt(mdc, 0, 0, W, H, sdc, int(x), int(y), int(w), int(h),
-                 0x00CC0020)                          # SRCCOPY
-    bi = BMIH()
-    bi.biSize, bi.biWidth, bi.biHeight = ctypes.sizeof(BMIH), W, -H
+    bi = d["BMIH"]()
+    bi.biSize, bi.biWidth, bi.biHeight = 40, W, -H
     bi.biPlanes, bi.biBitCount, bi.biCompression = 1, 32, 0
-    buf = ctypes.create_string_buffer(W * H * 4)
-    g.GetDIBits(mdc, bmp, 0, H, buf, ctypes.byref(bi), 0)
+    bits = ctypes.c_void_p()
+    bmp = g.CreateDIBSection(mdc, ctypes.byref(bi), 0, ctypes.byref(bits),
+                             None, 0)
+    old = g.SelectObject(mdc, bmp)
+    if W == int(w) and H == int(h):
+        g.BitBlt(mdc, 0, 0, W, H, sdc, int(x), int(y), 0x00CC0020)
+    else:
+        g.SetStretchBltMode(mdc, 3 if fast else 4)  # 3 = fast, 4 = smooth
+        g.StretchBlt(mdc, 0, 0, W, H, sdc, int(x), int(y), int(w), int(h),
+                     0x00CC0020)                      # SRCCOPY
+    g.GdiFlush()
+    raw = ctypes.string_at(bits, W * H * 4)
     g.SelectObject(mdc, old)
     g.DeleteObject(bmp)
     g.DeleteDC(mdc)
     u.ReleaseDC(None, sdc)
-    return buf.raw, W, H
+    return raw, W, H
 
 
 def _ocr_text(x, y, w, h):
@@ -6353,6 +6494,8 @@ class App:
         self.kbc = keyboard.Controller()
         self.msc = mouse.Controller()
         self.rjump, self.rset = None, []
+        self.update_avail, self.update_err = None, ""
+        self.updating, self.update_prog = False, 0.0
         self.webui, self.web_on, self.web_opened = None, False, 0
         self.web_last_poll, self.wstate = 0, {}
         self.web_jobs = {}
@@ -6448,6 +6591,16 @@ class App:
         self.remote = RemoteClient(self)
         root.after(300, self._remote_tick)
         root.after(250, self._web_tick)
+        root.after(8000, self._update_tick)
+        if os.environ.get("KP_STARTED_FILE"):          # used by the tests
+            try:
+                with open(os.environ["KP_STARTED_FILE"], "a") as f:
+                    f.write(f"{os.getpid()} {APP_VERSION} "
+                            f"{os.path.getmtime(sys.executable):.0f}\n")
+            except Exception:
+                pass
+        if args.self_update:
+            root.after(1500, self.do_update)
         want_web = args.webui or (self.ui_mode == "web" and not
                                   args.no_settings and not args.classic
                                   and not os.environ.get("KP_CLASSIC"))
@@ -6656,6 +6809,11 @@ class App:
                 "remote": {"on": REMOTE["on"],
                            "connected": bool(r and r.connected),
                            "live": bool(r and r.live)},
+                "version": APP_VERSION,
+                "update": ({"build": self.update_avail.get("build"),
+                            "notes": self.update_avail.get("notes", "")}
+                           if self.update_avail else None),
+                "updating": self.update_prog if self.updating else None,
                 "mode": self.mode() if hasattr(self, "nb") else "sequence",
                 "timers": {"key_on": self.key_on.get(), "key": self.key.get(),
                            "kmin": self.kmin.get(), "kmax": self.kmax.get(),
@@ -7131,6 +7289,11 @@ class App:
         if n == "keyboard":
             open_touch_keyboard()
             return True, ""
+        if n == "check_update":
+            self.check_update(quiet=False)
+            return True, f"Checking… (this is {APP_VERSION})"
+        if n == "update_now":
+            return self.do_update()
         if n == "classic":
             self.root.deiconify()
             self.root.lift()
@@ -7206,7 +7369,9 @@ class App:
                 "projects": self._plist, "keys_allowed": REMOTE["keys"],
                 "started": self.t_started,
                 "live": bool(self.remote and self.remote.live),
-                "stream": {k: round(v, 1) for k, v in STREAM_STATS.items()}}
+                "stream": dict({k: round(v, 1) for k, v in
+                                STREAM_STATS.items()}, way=_fast_method()),
+                "update": (self.update_avail or {}).get("build")}
 
     def _remote_tick(self):
         try:
@@ -7240,10 +7405,70 @@ class App:
                 fn()
         later()
 
+    # ---------------------------------------------------------- ⬆ updates
+    def check_update(self, quiet=True):
+        def work():
+            try:
+                info = update_info()
+                b = int(info.get("build", 0))
+                self.update_avail = info if (APP_BUILD and b > APP_BUILD) \
+                    else None
+                self.update_err = ""
+                if not quiet:
+                    self.q.put(("status", "🆕 Update available - build "
+                                f"{b}" if self.update_avail else
+                                f"✔ KeyPresser is up to date ({APP_VERSION})"))
+            except Exception as e:
+                self.update_err = str(e)
+                if not quiet:
+                    self.q.put(("status", f"✖ update check: {e}"))
+        threading.Thread(target=work, daemon=True).start()
+
+    def _update_tick(self):
+        if not self.args.no_settings or os.environ.get("KP_UPDATE_URL"):
+            self.check_update()
+        self.root.after(6 * 3600 * 1000, self._update_tick)
+
+    def do_update(self):
+        """Download + install, then close (the helper restarts us)."""
+        if self.updating:
+            return False, "already updating"
+        if self.running():
+            self.stop.set()
+        self.updating = True
+
+        def prog(f):
+            self.update_prog = f
+
+        def work():
+            try:
+                install_update(prog)
+                self.q.put(("status", "⬆ Installing update - KeyPresser "
+                                      "restarts in a few seconds…"))
+                self.root.after(800, self._close_for_update)
+            except Exception as e:
+                self.updating = False
+                self.q.put(("status", f"✖ update failed: {e}"))
+        threading.Thread(target=work, daemon=True).start()
+        return True, "⬆ Downloading the update…"
+
+    def _close_for_update(self):
+        try:
+            self.close()
+        finally:
+            os._exit(0)
+
     def remote_exec(self, c):
         """A command from the server (runs on the main thread)."""
         n = c.get("cmd")
         run = self.running()
+        if n == "update_app":
+            if not getattr(sys, "frozen", False):
+                return False, "not an .exe"
+            return self.do_update()
+        if n == "check_update":
+            self.check_update(quiet=False)
+            return True, f"this PC has {APP_VERSION}"
         if n == "start":
             if run:
                 return True, "already running"
@@ -9866,6 +10091,7 @@ def main():
     p.add_argument("--remote-url", default="")
     p.add_argument("--webui", action="store_true")
     p.add_argument("--classic", action="store_true")
+    p.add_argument("--self-update", action="store_true")
     p.add_argument("--remote-token", default="")
     p.add_argument("--remote-allow-keys", action="store_true")
     p.add_argument("--gemini-key", default="")
