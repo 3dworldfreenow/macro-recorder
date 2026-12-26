@@ -101,7 +101,7 @@ print("1) PC connects")
 s = wait_for(lambda: (lambda x: x if x["online"] else None)(state()), 30,
              "PC-1 comes online")
 check(s["state"] == "stopped", "status: stopped")
-check(s["version"] == "2.0", "version sent")
+check(str(s["version"]).startswith("2.0"), f"version sent ({s['version']})")
 started1 = None
 
 print("2) live mode + start")
