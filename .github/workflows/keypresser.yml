@@ -778,6 +778,7 @@ jobs:
           Get-Process pwsh -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowTitle -eq "TextTest" } | Stop-Process -ErrorAction SilentlyContinue
           Start-Process pwsh -ArgumentList "-NoProfile -File tests\texttest.ps1" -WorkingDirectory $pwd
           Start-Sleep 6
+          $env:PYTHONIOENCODING = "utf-8"
           python tests\remote_test.py
           if ($LASTEXITCODE -ne 0) { throw "remote test failed" }
 
