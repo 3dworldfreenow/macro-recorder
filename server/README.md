@@ -23,12 +23,24 @@ server {
         proxy_pass http://127.0.0.1:5055;
         proxy_set_header Host $host;
         proxy_read_timeout 60s;      # live mode keeps requests open ~10-25 s
-        proxy_buffering off;
+        proxy_buffering off;         # needed for the 10-30 pictures/s stream
     }
 }
 ```
 Then get a free certificate: `sudo certbot --nginx -d kp.yourdomain.com`.
 Run `server.py` as a service (systemd) so it starts after reboot.
+
+### Apache instead of nginx
+```apache
+<VirtualHost *:80>
+    ServerName kp.yourdomain.com
+    ProxyPreserveHost On
+    ProxyTimeout 90
+    ProxyPass        / http://127.0.0.1:5055/ timeout=90 flushpackets=on
+    ProxyPassReverse / http://127.0.0.1:5055/
+</VirtualHost>
+```
+`flushpackets=on` sends each live picture straight on (needed for 10-30 pictures/s).
 
 ## 3. Add a PC
 Open `https://kp.yourdomain.com`, log in, type a name (e.g. `PC-1`) → **➕ Add PC**.

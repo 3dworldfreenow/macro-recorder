@@ -156,6 +156,19 @@ while time.time() - t0 < 5:
         sizes.append(len(data_))
 print(f"     fast mode: {got / 5:.1f} pictures/s, about {sum(sizes) // max(1, len(sizes)) // 1024} KB each")
 check(got / 5 >= 2.5, "⚡ fast live screen: at least 2.5 pictures per second")
+cmd("shot", every=1 / 30)
+time.sleep(2)
+strm = op.open(B + "/ui/pc/PC-1/stream.mjpg", timeout=15)
+n_, t0, buf = 0, time.time(), b""
+while time.time() - t0 < 5:
+    buf += strm.read1(65536)
+    n_ += buf.count(b"--frame")
+    buf = buf[-10:]
+strm.close()
+st_ = state()
+print(f"     🎬 stream mode: {n_ / 5:.1f} pictures/s in the dashboard stream "
+      f"(server got {st_.get('fps')}/s)")
+check(n_ / 5 >= 8, "🎬 stream mode: at least 8 pictures per second")
 cmd("shot", every=1)
 
 print("6) remote keyboard + click into the test window")

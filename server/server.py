@@ -145,10 +145,17 @@ def api_shot(name):
     img = request.get_data()
     if not img or len(img) > 3_000_000:
         return jsonify(error="bad image"), 400
+    cap = float(request.headers.get("X-Captured", 0) or 0)
     with LOCK:
         st = pc_state(name)
-        st["shot"], st["shot_time"] = img, time.time()
+        if cap and cap <= st.get("shot_cap", 0):
+            return jsonify(ok=True, old=True)   # an older picture: skip it
+        now = time.time()
+        st["shot"], st["shot_time"], st["shot_cap"] = img, now, cap
         st["shot_size"] = request.headers.get("X-Screen", "")
+        fr = st.setdefault("frames", [])
+        fr.append(now)
+        del fr[:-120]
         st["cond"].notify_all()                 # wake waiting dashboards
     return jsonify(ok=True)
 
@@ -207,6 +214,8 @@ def summary(name):
             "version": s.get("version", ""), "pc": s.get("pc", ""),
             "shot_time": st["shot_time"], "log": st["log"][-60:],
             "started": s.get("started", 0),
+            "fps": round(len([t for t in st.get("frames", [])
+                              if t > time.time() - 2]) / 2.0, 1),
             "ip": st["ip"]}
 
 
@@ -329,6 +338,35 @@ def ui_ack(name, cid):
         return jsonify(pc_state(name)["acks"].get(str(cid)) or {})
 
 
+@app.get("/ui/pc/<name>/stream.mjpg")
+@login_required
+def ui_stream(name):
+    """Live screen as one MJPEG stream (the browser shows every picture
+    the moment it arrives)."""
+    pc_by_name(name)
+
+    def gen():
+        last = 0.0
+        end = time.time() + 600                # 10 min, then the page reconnects
+        while time.time() < end:
+            with LOCK:
+                st = pc_state(name)
+                if st["live_until"] < time.time():
+                    break
+                t_ = time.time() + 5
+                while st["shot_time"] <= last and time.time() < t_:
+                    st["cond"].wait(t_ - time.time())
+                img, last_new = st["shot"], st["shot_time"]
+            if not img or last_new <= last:
+                continue
+            last = last_new
+            yield (b"--frame\r\nContent-Type: image/jpeg\r\nContent-Length: "
+                   + str(len(img)).encode() + b"\r\n\r\n" + img + b"\r\n")
+    return Response(gen(), mimetype="multipart/x-mixed-replace; boundary=frame",
+                    headers={"Cache-Control": "no-store",
+                             "X-Accel-Buffering": "no"}, direct_passthrough=True)
+
+
 @app.get("/ui/pc/<name>/shot.jpg")
 @login_required
 def ui_shot(name):
@@ -437,7 +475,9 @@ td{padding:3px 6px;border-bottom:1px solid #eef2ff}
  <div class=card><div style="display:flex;align-items:center;gap:8px">
   <b>📺 Screen</b><span id=shotinfo class=muted></span><span style="flex:1"></span>
   <select id=every onchange="cmd('shot',{every:+this.value})">
-   <option value=0.25>⚡ 4 per second (smooth)</option><option value=0.5>2 per second</option>
+   <option value=0.0334>🎬 30 per second (max)</option><option value=0.0667>15 per second</option>
+   <option value=0.1>10 per second</option>
+   <option value=0.25>⚡ 4 per second</option><option value=0.5>2 per second</option>
    <option value=1 selected>every 1 s</option><option value=2>every 2 s</option>
    <option value=5>every 5 s</option><option value=0>only when it changes</option></select>
   <button onclick="cmd('shot')">📸 Now</button></div><br>
@@ -524,11 +564,16 @@ async function tick(){
  if(S.live&&!live){live=true;paint()} if(!S.live&&live&&S.online){}
  if(!live&&S.shot_time&&S.shot_time!=lastShot){lastShot=S.shot_time; img.src=B+'/shot.jpg?t='+lastShot;}
  const age=S.shot_time?Math.max(0,Date.now()/1000-S.shot_time):null;
- document.getElementById('shotinfo').textContent=age==null?'':(live?`${fps.toFixed(1)} pictures/s · `:'')+(age<1.5?'live':'picture '+Math.round(age)+' s old');
+ document.getElementById('shotinfo').textContent=age==null?'':(live?`${(streaming?S.fps:fps).toFixed(1)} pictures/s · `:'')+(age<1.5?'live':'picture '+Math.round(age)+' s old');
 }
-let fps=0, frames=[], looping=false;
+let fps=0, frames=[], looping=false, streaming=false;
+function every(){return +document.getElementById('every').value}
+function useStream(){ // 10+ pictures per second: one MJPEG stream
+ if(live&&every()>0&&every()<=0.1){ if(!streaming){streaming=true; img.src=B+'/stream.mjpg?t='+Date.now();} return true}
+ if(streaming){streaming=false; img.removeAttribute('src')} return false}
 async function screenLoop(){ if(looping)return; looping=true;
- while(live){ try{
+ while(live){ if(useStream()){await new Promise(r=>setTimeout(r,500));continue}
+  try{
    const r=await fetch(B+'/shot.jpg?after='+(lastShot||0.001),{cache:'no-store'});
    if(r.status==401){location='/login';break}
    if(r.ok){const t=+r.headers.get('X-Shot-Time')||0;
@@ -538,7 +583,8 @@ async function screenLoop(){ if(looping)return; looping=true;
    else await new Promise(r=>setTimeout(r,800));
  }catch(e){await new Promise(r=>setTimeout(r,1000))} }
  looping=false;}
-setInterval(()=>{if(live)screenLoop()},500);
+setInterval(()=>{if(live)screenLoop();else useStream()},500);
+img.addEventListener('error',()=>{if(streaming){streaming=false;setTimeout(useStream,1000)}});
 paint(); tick(); setInterval(tick,1000);
 </script></body></html>"""
 

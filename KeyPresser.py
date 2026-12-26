@@ -668,12 +668,12 @@ def _rhttp(method, path, body=None, raw=None, timeout=20, ctype=None):
         raise RuntimeError(f"cannot reach server ({e.reason})")
 
 
-def screen_jpeg(maxw=960, quality=45):
+def screen_jpeg(maxw=960, quality=45, fast=False):
     """Whole screen as a small JPEG (bytes, 'WxH')."""
     from PIL import Image
     vx, vy, vw, vh = virtual_screen()
     scale = min(1.0, maxw / float(vw))
-    raw, W, H = _grab_bgra(vx, vy, vw, vh, scale)
+    raw, W, H = _grab_bgra(vx, vy, vw, vh, scale, fast)
     img = Image.frombuffer("RGB", (W, H), raw, "raw", "BGRX", 0, 1)
     import io
     out = io.BytesIO()
@@ -695,7 +695,11 @@ class RemoteClient:
         self.shot_now = False
         self.last_hash = None
         self.wake = threading.Event()
-        for fn in (self._hb_loop, self._live_loop, self._shot_loop):
+        self.frame, self.frame_taken, self.frame_sent_t = None, 0, 0
+        self.frame_lock = threading.Lock()
+        for fn in (self._hb_loop, self._live_loop, self._shot_loop,
+                   self._stream_cap, self._stream_up, self._stream_up,
+                   self._stream_up):
             threading.Thread(target=fn, daemon=True).start()
 
     # -- loops
@@ -737,7 +741,9 @@ class RemoteClient:
             time.sleep(0.03)
             if not (REMOTE["on"] and self.connected):
                 continue
+            streaming = self.live and 0 < self.shot_every <= 0.1
             due = self.shot_now or (self.live and self.shot_every > 0 and
+                                    not streaming and
                                     time.time() - last >= self.shot_every)
             change = self.live and self.shot_every == 0 and \
                 time.time() - last >= 0.5
@@ -763,6 +769,78 @@ class RemoteClient:
                 urllib.request.urlopen(req, timeout=20).read()
             except Exception as e:
                 self.err = f"screenshot: {e}"
+
+    # -- fast stream (10-30 pictures per second)
+    def _stream_up(self):
+        """One uploader: keeps its connection open and always sends the
+        newest picture (old ones are skipped)."""
+        import http.client
+        import urllib.parse
+        conn, sent = None, 0
+        while True:
+            fr = self.frame
+            if not (self.live and self.shot_every and self.shot_every <= 0.1
+                    and fr and fr[0] > sent):
+                if conn and not (self.live and 0 < self.shot_every <= 0.1):
+                    try:
+                        conn.close()
+                    except Exception:
+                        pass
+                    conn = None
+                time.sleep(0.01)
+                continue
+            with self.frame_lock:
+                fr = self.frame
+                if not fr or fr[0] <= self.frame_taken:
+                    continue
+                self.frame_taken = fr[0]
+            t_cap, img, size = fr
+            sent = t_cap
+            try:
+                u = urllib.parse.urlsplit(REMOTE["url"])
+                if conn is None:
+                    C = http.client.HTTPSConnection if u.scheme == "https" \
+                        else http.client.HTTPConnection
+                    conn = C(u.netloc, timeout=15)
+                conn.request("POST", (u.path.rstrip("/") or "") + "/api/shot",
+                             body=img, headers={
+                                 "Authorization": "Bearer " + REMOTE["token"],
+                                 "Content-Type": "image/jpeg",
+                                 "X-Screen": size,
+                                 "X-Captured": f"{t_cap:.4f}"})
+                conn.getresponse().read()
+            except Exception as e:
+                self.err = f"screen stream: {e}"
+                try:
+                    conn.close()
+                except Exception:
+                    pass
+                conn = None
+                time.sleep(0.3)
+
+    def _stream_cap(self):
+        """Captures pictures at the chosen speed for the uploaders."""
+        last_h = None
+        while True:
+            iv = self.shot_every
+            if not (self.live and REMOTE["on"] and self.connected and
+                    0 < iv <= 0.1):
+                time.sleep(0.05)
+                continue
+            t0 = time.time()
+            try:
+                img, size = screen_jpeg(640, 35, fast=True)
+                import hashlib
+                h = hashlib.md5(img).digest()
+                if h != last_h or t0 - self.frame_sent_t > 1.0:
+                    last_h = h
+                    self.frame_sent_t = t0
+                    with self.frame_lock:
+                        self.frame = (t0, img, size)
+            except Exception as e:
+                self.err = f"screenshot: {e}"
+                time.sleep(0.5)
+            time.sleep(max(0.0, iv - (time.time() - t0)))
 
     # -- commands
     def _apply(self, r):
@@ -822,8 +900,8 @@ class RemoteClient:
             if n == "shot":
                 if "every" in c:
                     self.shot_every = max(0.0, float(c.get("every") or 0))
-                    if 0 < self.shot_every < 0.25:
-                        self.shot_every = 0.25          # max 4 per second
+                    if 0 < self.shot_every < 1 / 30:
+                        self.shot_every = 1 / 30        # max 30 per second
                 self.shot_now = True
                 return self._ack(c, True, "picture sent")
             box = queue.Queue()
@@ -1580,7 +1658,7 @@ def pick_on_screen(root, on_done, hide=()):
 # ====================================================================
 # reading text on screen (Windows text first, then Windows OCR)
 # ====================================================================
-def _grab_bgra(x, y, w, h, scale=1):
+def _grab_bgra(x, y, w, h, scale=1, fast=False):
     """Screen pixels of a box as BGRA bytes (no extra libraries)."""
     from ctypes import wintypes as wt
     u, g = ctypes.windll.user32, ctypes.windll.gdi32
@@ -1617,7 +1695,7 @@ def _grab_bgra(x, y, w, h, scale=1):
     mdc = g.CreateCompatibleDC(sdc)
     bmp = g.CreateCompatibleBitmap(sdc, W, H)
     old = g.SelectObject(mdc, bmp)
-    g.SetStretchBltMode(mdc, 4)                      # HALFTONE = smooth
+    g.SetStretchBltMode(mdc, 3 if fast else 4)      # 3 = fast, 4 = smooth
     g.StretchBlt(mdc, 0, 0, W, H, sdc, int(x), int(y), int(w), int(h),
                  0x00CC0020)                          # SRCCOPY
     bi = BMIH()
