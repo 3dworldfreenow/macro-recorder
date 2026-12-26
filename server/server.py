@@ -149,6 +149,7 @@ def api_shot(name):
         st = pc_state(name)
         st["shot"], st["shot_time"] = img, time.time()
         st["shot_size"] = request.headers.get("X-Screen", "")
+        st["cond"].notify_all()                 # wake waiting dashboards
     return jsonify(ok=True)
 
 
@@ -332,12 +333,19 @@ def ui_ack(name, cid):
 @login_required
 def ui_shot(name):
     pc_by_name(name)
+    after = float(request.args.get("after", 0) or 0)
+    end = time.time() + 3.0
     with LOCK:
-        img = pc_state(name)["shot"]
+        st = pc_state(name)
+        if after:                     # wait for a newer picture (live)
+            while st["shot_time"] <= after and time.time() < end:
+                st["cond"].wait(end - time.time())
+        img, t = st["shot"], st["shot_time"]
     if not img:
         abort(404)
     return Response(img, mimetype="image/jpeg",
-                    headers={"Cache-Control": "no-store"})
+                    headers={"Cache-Control": "no-store",
+                             "X-Shot-Time": f"{t:.3f}"})
 
 
 # ------------------------------------------------------------ pages
@@ -429,7 +437,8 @@ td{padding:3px 6px;border-bottom:1px solid #eef2ff}
  <div class=card><div style="display:flex;align-items:center;gap:8px">
   <b>📺 Screen</b><span id=shotinfo class=muted></span><span style="flex:1"></span>
   <select id=every onchange="cmd('shot',{every:+this.value})">
-   <option value=1>every 1 s</option><option value=2 selected>every 2 s</option>
+   <option value=0.25>⚡ 4 per second (smooth)</option><option value=0.5>2 per second</option>
+   <option value=1 selected>every 1 s</option><option value=2>every 2 s</option>
    <option value=5>every 5 s</option><option value=0>only when it changes</option></select>
   <button onclick="cmd('shot')">📸 Now</button></div><br>
   <img id=screen alt="No picture yet - turn on ⚡ Live or tap 📸 Now">
@@ -488,7 +497,7 @@ function typeText(){let t=document.getElementById('txt'); if(t.value){cmd('type'
 function gotoStep(){let n=prompt('Go to step number:'); if(n)cmd('goto_step',{n:+n})}
 async function toggleLive(){live=!live; await api('/live',{method:'POST',
  headers:{'Content-Type':'application/json'},body:JSON.stringify({on:live})});
- if(live)cmd('shot',{every:+document.getElementById('every').value}); paint()}
+ if(live){cmd('shot',{every:+document.getElementById('every').value});screenLoop()} paint()}
 function paint(){document.getElementById('livebtn').className=live?'live':'';
  document.getElementById('livebtn').textContent=live?'⚡ LIVE (tap to stop)':'⚡ Live'}
 const img=document.getElementById('screen');
@@ -513,9 +522,23 @@ async function tick(){
  const sel=document.getElementById('proj'); const cur=sel.value;
  if(sel.options.length!=(S.projects||[]).length){sel.innerHTML=(S.projects||[]).map(p=>`<option>${p}</option>`).join(''); if(cur)sel.value=cur}
  if(S.live&&!live){live=true;paint()} if(!S.live&&live&&S.online){}
- if(S.shot_time&&S.shot_time!=lastShot){lastShot=S.shot_time; img.src=B+'/shot.jpg?t='+lastShot;}
- document.getElementById('shotinfo').textContent=S.shot_time?('picture '+Math.max(0,Math.round(Date.now()/1000-S.shot_time))+' s old'):'';
+ if(!live&&S.shot_time&&S.shot_time!=lastShot){lastShot=S.shot_time; img.src=B+'/shot.jpg?t='+lastShot;}
+ const age=S.shot_time?Math.max(0,Date.now()/1000-S.shot_time):null;
+ document.getElementById('shotinfo').textContent=age==null?'':(live?`${fps.toFixed(1)} pictures/s · `:'')+(age<1.5?'live':'picture '+Math.round(age)+' s old');
 }
+let fps=0, frames=[], looping=false;
+async function screenLoop(){ if(looping)return; looping=true;
+ while(live){ try{
+   const r=await fetch(B+'/shot.jpg?after='+(lastShot||0.001),{cache:'no-store'});
+   if(r.status==401){location='/login';break}
+   if(r.ok){const t=+r.headers.get('X-Shot-Time')||0;
+     if(t>lastShot){lastShot=t; const u=URL.createObjectURL(await r.blob());
+       const pre=new Image(); pre.onload=()=>{const old=img.src;img.src=u;if(old.startsWith('blob:'))URL.revokeObjectURL(old)}; pre.src=u;
+       const now=Date.now(); frames.push(now); frames=frames.filter(x=>now-x<3000); fps=frames.length/3;}}
+   else await new Promise(r=>setTimeout(r,800));
+ }catch(e){await new Promise(r=>setTimeout(r,1000))} }
+ looping=false;}
+setInterval(()=>{if(live)screenLoop()},500);
 paint(); tick(); setInterval(tick,1000);
 </script></body></html>"""
 

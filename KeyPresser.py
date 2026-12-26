@@ -691,7 +691,7 @@ class RemoteClient:
         self.err = ""
         self.last_ok = 0
         self.every = 15.0
-        self.shot_every = 2.0
+        self.shot_every = 1.0
         self.shot_now = False
         self.last_hash = None
         self.wake = threading.Event()
@@ -734,19 +734,21 @@ class RemoteClient:
     def _shot_loop(self):
         last = 0
         while True:
-            time.sleep(0.25)
+            time.sleep(0.03)
             if not (REMOTE["on"] and self.connected):
                 continue
             due = self.shot_now or (self.live and self.shot_every > 0 and
                                     time.time() - last >= self.shot_every)
             change = self.live and self.shot_every == 0 and \
-                time.time() - last >= 1.0
+                time.time() - last >= 0.5
             if not (due or change):
                 continue
             last = time.time()
             forced, self.shot_now = self.shot_now, False
             try:
-                img, size = screen_jpeg()
+                fast = self.live and 0 < self.shot_every <= 0.5
+                img, size = screen_jpeg(800 if fast else 960,
+                                        38 if fast else 45)
                 import hashlib
                 hsh = hashlib.md5(img).hexdigest()
                 if change and not forced and hsh == self.last_hash:
@@ -820,6 +822,8 @@ class RemoteClient:
             if n == "shot":
                 if "every" in c:
                     self.shot_every = max(0.0, float(c.get("every") or 0))
+                    if 0 < self.shot_every < 0.25:
+                        self.shot_every = 0.25          # max 4 per second
                 self.shot_now = True
                 return self._ack(c, True, "picture sent")
             box = queue.Queue()

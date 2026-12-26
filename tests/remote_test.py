@@ -144,6 +144,19 @@ check(img[:2] == b"\xff\xd8" and len(img) > 2000,
 t1 = state()["shot_time"]
 time.sleep(3.5)
 check(state()["shot_time"] > t1, "screen keeps refreshing in live")
+cmd("shot", every=0.25)
+last, got, sizes = state()["shot_time"], 0, []
+t0 = time.time()
+while time.time() - t0 < 5:
+    r_ = op.open(B + f"/ui/pc/PC-1/shot.jpg?after={last}", timeout=10)
+    t_ = float(r_.headers.get("X-Shot-Time") or 0)
+    data_ = r_.read()
+    if t_ > last:
+        last, got = t_, got + 1
+        sizes.append(len(data_))
+print(f"     fast mode: {got / 5:.1f} pictures/s, about {sum(sizes) // max(1, len(sizes)) // 1024} KB each")
+check(got / 5 >= 2.5, "⚡ fast live screen: at least 2.5 pictures per second")
+cmd("shot", every=1)
 
 print("6) remote keyboard + click into the test window")
 subprocess.call(["powershell", "-NoProfile", "-Command",
