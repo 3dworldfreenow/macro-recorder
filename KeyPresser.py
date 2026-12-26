@@ -296,6 +296,156 @@ def webui_html():
     return None
 
 
+
+def _bad(msg):
+    raise ValueError(msg)
+
+
+def _formula_ok(f, what):
+    try:
+        check_formula(str(f))
+    except (ValueError, SyntaxError) as e:
+        _bad(f"{what}: {e}")
+
+
+def _regex_ok(p, what="Regex"):
+    try:
+        re.compile(p)
+    except re.error as e:
+        _bad(f"{what} problem: {e}")
+
+
+def validate_step(st, depth=0):
+    """Check + clean a step that came from the new editor. Returns the
+    clean step or raises ValueError with a friendly message."""
+    if not isinstance(st, dict):
+        _bad("bad step")
+    st = json.loads(json.dumps(st))
+    st.pop("_pid", None)
+    k = st.get("type")
+    if k not in STEP_TYPES:
+        _bad("choose what the step should do")
+    a_, b_ = sorted((max(0.0, fnum(st.get("amin", 0))),
+                     max(0.0, fnum(st.get("amax", 0)))))
+    st.update(amin=a_, amax=b_, name=str(st.get("name", "")).strip(),
+              run="once" if st.get("run") == "once" else "every")
+    if k in ("click", "key", "group"):
+        t1, t2 = sorted((max(0.0, fnum(st.get("tmin", 0))),
+                         max(0.0, fnum(st.get("tmax", 0)))))
+        tv = str(st.get("times_expr") or st.get("times") or "1").strip()
+        try:
+            st["times"] = max(1, int(float(tv)))
+            st.pop("times_expr", None)
+        except ValueError:
+            _formula_ok(tv, "How many times")
+            st["times"], st["times_expr"] = 1, tv
+        st.update(tmin=t1, tmax=t2)
+    for f_ in ("x", "y", "cx", "cy", "nx", "ny", "dx", "dy"):
+        if f_ in st:
+            st[f_] = int(fnum(st[f_]))
+    for f_ in ("aw", "ah"):
+        if f_ in st:
+            st[f_] = max(10, int(fnum(st[f_], 300)))
+    if k == "key":
+        parse_keys(str(st.get("key", "")))
+    elif k == "link":
+        st["url"] = fix_url(str(st.get("url", "")))
+        if not st["url"]:
+            _bad("please enter a link")
+    elif k == "read":
+        if st.get("mmode") == "regex":
+            _regex_ok(st.get("pattern", ""))
+        if st.get("save_as") and not VAR_RE.match(st["save_as"]):
+            _bad("save the number as: one word, like n or unread")
+    elif k == "find":
+        if not str(st.get("keyword", "")).strip():
+            _bad("type the word to find")
+        if st.get("fmode") == "regex":
+            _regex_ok(st["keyword"])
+        ch = max(0.0, min(100.0, fnum(st.get("chance", 100), 100)))
+        if ch < 100:
+            st["chance"] = ch
+        else:
+            st.pop("chance", None)
+    elif k == "count":
+        if not VAR_RE.match(str(st.get("save_as", ""))):
+            _bad("save it as: one word, like count")
+        if st.get("by") == "count" and not str(st.get("keyword", "")).strip():
+            _bad("type the word to count")
+        if st.get("by") == "read":
+            st["fmode"] = "regex"
+        if st.get("use_n"):
+            _formula_ok(st["use_n"], "N")
+        if st.get("keyword") and st.get("fmode") == "regex":
+            _regex_ok(st["keyword"])
+    elif k == "paste":
+        if st.get("source") == "ocr":
+            st["pairs"] = [p_ for p_ in st.get("pairs", [])
+                           if str(p_.get("find", "")).strip() or
+                           str(p_.get("paste", "")).strip()]
+            if not st["pairs"]:
+                _bad("add at least one pair")
+            if st.get("pmode") == "regex":
+                for p_ in st["pairs"]:
+                    _regex_ok(p_["find"], f"Regex \u201c{p_['find']}\u201d")
+    elif k == "group":
+        subs = st.get("steps") or []
+        if not subs:
+            _bad("add at least one sub-step")
+        if depth > 4:
+            _bad("groups inside groups: too deep")
+        st["steps"] = [validate_step(x, depth + 1) for x in subs]
+        if not st.get("foreach"):
+            st.pop("foreach", None)
+        if not st.get("accounts"):
+            st.pop("accounts", None)
+            st.pop("acc_close", None)
+    elif k == "set":
+        if not VAR_RE.match(str(st.get("var", ""))):
+            _bad("variable name: start with a letter (like user)")
+        if st.get("op_set") == "formula":
+            _formula_ok(st.get("value", ""), "Formula")
+    elif k == "if":
+        if not VAR_RE.match(str(st.get("var", ""))):
+            _bad("write the variable to check (like user)")
+    elif k == "ai":
+        if not VAR_RE.match(str(st.get("save_as", ""))):
+            _bad("save the reply as: one word, like reply")
+        st["min_words"] = max(1, int(fnum(st.get("min_words"), 10)))
+    if k in ("read", "find", "count", "if", "ai"):
+        for side in ("yes", "no"):
+            st[f"{side}_step"] = max(1, int(fnum(st.get(f"{side}_step"), 1)))
+            if st.get(f"on_{side}") not in ACTIONS:
+                st[f"on_{side}"] = "Continue" if side == "yes" else "Stop"
+            if st[f"on_{side}"] == "Open project" and \
+                    not st.get(f"{side}_project"):
+                _bad("choose the project to open")
+            sp = st.get(f"{side}_set")
+            if sp and sp.get("var"):
+                if not VAR_RE.match(sp["var"]):
+                    _bad("variable to change: one word, like user")
+                if sp.get("op") == "formula":
+                    _formula_ok(sp.get("value", ""), "Formula")
+            else:
+                st.pop(f"{side}_set", None)
+    return st
+
+
+def web_windows():
+    """hwnds of the new KeyPresser window(s) (Edge app windows)."""
+    try:
+        out = []
+        u = ctypes.windll.user32
+        buf = ctypes.create_unicode_buffer(300)
+        for h, cls in _browser_windows().items():
+            u.GetWindowTextW(h, buf, 300)
+            if "KeyPresser" in buf.value:
+                out.append(h)
+        return out
+    except Exception:
+        return []
+
+
 class WebUI:
     """The new (web-style) main window: a private server on this PC only
     plus an Edge app window. The engine stays the same."""
@@ -351,6 +501,19 @@ class WebUI:
                         "text/html; charset=utf-8",
                         {"Set-Cookie": f"kp={ui.token}; SameSite=Strict; "
                                        f"Path=/"})
+                if path in ("/api/step", "/api/meta", "/api/job"):
+                    if not self._authed():
+                        return self._send(403, "{}")
+                    q = dict(x.split("=", 1) for x in qs.split("&")
+                             if "=" in x)
+                    box = queue.Queue()
+                    ui.app.root.after(0, lambda: box.put(
+                        ui.app.web_get(path, q)))
+                    try:
+                        data = box.get(timeout=5)
+                    except queue.Empty:
+                        data = {}
+                    return self._send(200, json.dumps(data))
                 if path == "/api/state":
                     if not self._authed():
                         return self._send(403, "{}")
@@ -390,7 +553,10 @@ class WebUI:
                     ok, msg = box.get(timeout=5)
                 except queue.Empty:
                     ok, msg = True, ""
-                self._send(200, json.dumps({"ok": ok, "msg": msg}))
+                out = {"ok": ok, "msg": msg}
+                if isinstance(msg, dict):
+                    out = {"ok": ok, "msg": msg.get("msg", ""), **msg}
+                self._send(200, json.dumps(out))
 
         self.httpd = http.server.ThreadingHTTPServer(("127.0.0.1", 0), H)
         self.port = self.httpd.server_address[1]
@@ -6044,6 +6210,7 @@ class App:
         self.rjump, self.rset = None, []
         self.webui, self.web_on, self.web_opened = None, False, 0
         self.web_last_poll, self.wstate = 0, {}
+        self.web_jobs = {}
         self.t_started = time.time()
         self.rsnap = {}
         self.remote = None
@@ -6361,6 +6528,99 @@ class App:
                     return
         self.root.after(200, self._web_tick)
 
+    def web_get(self, path, q):
+        if path == "/api/step":
+            i = int(fnum(q.get("i"), -1))
+            if 0 <= i < len(self.steps):
+                return {"step": self.steps[i]}
+            return {}
+        if path == "/api/job":
+            return self.web_jobs.get(q.get("id", ""), {"done": False})
+        profs = {}
+        for b in ("Chrome", "Edge"):
+            try:
+                profs[b] = [[d, n_] for d, n_ in browser_profiles(b)]
+            except Exception:
+                profs[b] = []
+        return {"keys": list(KEYS), "actions": ACTIONS, "if_ops": IF_OPS,
+                "vars": sorted(set(APP_VARS) | {"loop", "rep", "index"},
+                               key=str.lower),
+                "seqs": [x["name"] for x in self.seqs],
+                "projects": list_projects(), "profiles": profs,
+                "gemini": bool(GEMINI["key"]),
+                "ai_prompt": AI_DEFAULT_PROMPT, "ai_model": AI_DEFAULT_MODEL}
+
+    def _web_min(self, on):
+        """Minimize / bring back the new window (for picking on screen)."""
+        try:
+            u = ctypes.windll.user32
+            for h in web_windows():
+                if on:
+                    u.ShowWindow(h, 6)               # SW_MINIMIZE
+                else:
+                    u.ShowWindow(h, 9)               # SW_RESTORE
+                    u.SetForegroundWindow(h)
+        except Exception:
+            pass
+
+    def web_job(self, c):
+        """Things that need the screen (pick, draw box …) - finish later,
+        the page asks /api/job?id=… for the result."""
+        import secrets as _sec
+        jid = _sec.token_hex(6)
+        self.web_jobs[jid] = {"done": False}
+        kind = c.get("kind")
+
+        def finish(**res):
+            self.web_jobs[jid] = dict(res, done=True)
+            self._web_min(False)
+
+        if kind == "pick":
+            self._web_min(True)
+            self.root.after(350, lambda: pick_on_screen(
+                self.root, lambda x, y: finish(x=x, y=y)))
+        elif kind == "box":
+            self._web_min(True)
+
+            def got(box):
+                if box:
+                    l_, t_, r_, b_ = box
+                    finish(x=int((l_ + r_) / 2), y=int((t_ + b_) / 2),
+                           aw=int(r_ - l_), ah=int(b_ - t_))
+                else:
+                    finish()
+            self.root.after(350, lambda: draw_box_on_screen(self.root, got))
+        elif kind == "show":
+            x, y = fnum(c.get("x")), fnum(c.get("y"))
+            w, h = fnum(c.get("aw"), 300), fnum(c.get("ah"), 60)
+            self._web_min(True)
+            self.root.after(300, lambda: show_box_overlay(
+                self.root, (x - w / 2, y - h / 2, x + w / 2, y + h / 2), 2.5))
+            self.root.after(3000, lambda: finish())
+        elif kind == "gmail":
+            def g():
+                r_ = GmailDialog(self.root, str(c.get("url", ""))).run()
+                finish(url=r_ or "")
+            self.root.after(10, g)
+        elif kind == "gemini_key":
+            def g():
+                r_ = GeminiKeyDialog(self.root).run()
+                if r_ is not None:
+                    GEMINI["key"] = r_
+                    self._save_settings()
+                finish(gemini=bool(GEMINI["key"]))
+            self.root.after(10, g)
+        elif kind == "models":
+            def g():
+                try:
+                    finish(models=gemini_models())
+                except Exception as e:
+                    finish(error=str(e))
+            threading.Thread(target=g, daemon=True).start()
+        else:
+            finish(error="unknown")
+        return True, {"job": jid}
+
     def _select(self, i):
         if 0 <= i < len(self.steps):
             self.stree.selection_set(str(i))
@@ -6406,6 +6666,42 @@ class App:
             return later({"edit_step": lambda: self.edit_step(i),
                           "copy_step": self.copy_step,
                           "test_step": self.test_step}[n])
+        if n == "job":
+            return self.web_job(c)
+        if n == "save_step":
+            if run:
+                return busy
+            try:
+                st = validate_step(c.get("step"))
+            except ValueError as e:
+                return False, f"✖ {e}"
+            if 0 <= i < len(self.steps):
+                self.steps[i] = st
+                pos = i
+            else:
+                a_ = int(fnum(c.get("after", -1), -1))
+                pos = len(self.steps) if a_ < 0 else min(len(self.steps),
+                                                          a_ + 1)
+                self.steps.insert(pos, st)
+            self._refresh_steps(select=pos)
+            self._save_settings()
+            return True, {"msg": "✔ Saved", "i": pos}
+        if n == "check_step":
+            try:
+                return True, {"step": validate_step(c.get("step"))}
+            except ValueError as e:
+                return False, f"✖ {e}"
+        if n == "test_step_data":
+            if run:
+                return busy
+            try:
+                st = validate_step(c.get("step"))
+            except ValueError as e:
+                return False, f"✖ {e}"
+            st["amin"] = st["amax"] = 0
+            self._launch(lambda: self.work_sequence(
+                {"steps": [st], "loops": 1, "delay": 1}, test=True))
+            return True, "▶ Testing this step…"
         if n == "delete_step":
             if run:
                 return busy

@@ -123,6 +123,44 @@ padding:6px;z-index:50;min-width:200px;animation:in .15s ease}
 .menu button{display:block;width:100%;text-align:left;background:transparent;color:var(--ink);
 font-weight:500}.menu button:hover{background:var(--soft)}
 .ghost{background:transparent;color:var(--mute)}
+
+/* ---------- step editor ---------- */
+.ovl{position:fixed;inset:0;background:#0f172a66;backdrop-filter:blur(3px);z-index:40;
+display:flex;justify-content:flex-end;animation:fade .2s ease}
+@keyframes fade{from{opacity:0}}
+.ed{width:min(760px,100vw);height:100%;background:var(--bg);display:flex;flex-direction:column;
+box-shadow:-20px 0 60px #0f172a40;animation:slide .25s cubic-bezier(.2,.8,.2,1)}
+@keyframes slide{from{transform:translateX(40px);opacity:.3}}
+.ed .top{padding:14px 18px;background:var(--card);display:flex;align-items:center;gap:10px;
+border-bottom:1px solid var(--line)}
+.ed .top h3{margin:0;font-size:18px;flex:1}
+.ed .body{flex:1;overflow-y:auto;padding:14px 18px 30px;scroll-behavior:smooth}
+.ed .bot{padding:12px 18px;background:var(--card);display:flex;gap:10px;border-top:1px solid var(--line)}
+.ed .bot .save{background:var(--ok);color:#fff;flex:1;padding:13px;font-size:16px}
+.ed .bot .cancel{background:var(--soft);color:var(--mute);padding:13px 22px}
+.sec{background:var(--card);border-radius:14px;padding:14px;margin-bottom:12px;box-shadow:var(--sh)}
+.sec>.h{font-weight:700;margin-bottom:8px;display:flex;align-items:center;gap:8px}
+.sec .hint{color:var(--mute);font-size:12.5px;margin-top:4px}
+.f{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:7px 0}
+.f>label{min-width:120px;color:var(--mute);font-size:13.5px}
+.in,.ta,.sl{font:500 15px "Segoe UI";color:var(--ink);background:var(--bg);border:2px solid var(--line);
+border-radius:11px;padding:9px 11px;outline:none;transition:border-color .2s;min-width:0}
+.in:focus,.ta:focus,.sl:focus{border-color:var(--pri2)}
+.in.w{flex:1}.in.n{width:92px;text-align:center}.ta{width:100%;min-height:90px;resize:vertical}
+.types{display:grid;grid-template-columns:repeat(auto-fill,minmax(112px,1fr));gap:6px}
+.types .chip{border-radius:12px;padding:10px 6px;text-align:center}
+.tog{display:flex;align-items:center;gap:10px;cursor:pointer;margin:8px 0}
+.tog i{width:46px;height:26px;border-radius:20px;background:#cbd5e1;position:relative;
+transition:background .2s;flex:none}
+.tog i:after{content:"";position:absolute;left:3px;top:3px;width:20px;height:20px;border-radius:50%;
+background:#fff;transition:left .2s;box-shadow:0 1px 3px #0003}
+.tog.on i{background:var(--ok)}.tog.on i:after{left:23px}
+.mini{padding:7px 11px;font-size:13.5px}
+.sub{display:flex;align-items:center;gap:8px;padding:8px 10px;border:2px solid var(--line);
+border-radius:12px;margin:6px 0;background:var(--bg)}
+.sub .d{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-size:14px}
+.br{border-left:4px solid var(--ok);padding-left:12px;margin:10px 0}.br.no{border-left-color:var(--bad)}
+.err{color:var(--bad);font-weight:600;padding:6px 0}
 </style></head>
 <body>
 <div class="app">
@@ -142,7 +180,7 @@ font-weight:500}.menu button:hover{background:var(--soft)}
     <div class="seqbar" id="seqbar"></div>
     <div class="steps" id="steps"></div>
     <div class="toolbar">
-      <button class="btn-add" onclick="cmd('add_step',{after:selIdx()})">＋ Add step</button>
+      <button class="btn-add" onclick="addStep()">＋ Add step</button>
       <button class="btn-rec" onclick="cmd('record')">⏺ Record</button>
       <span class="grow"></span>
       <button class="ghost" onclick="cmd('seq_list')">Sequences…</button>
@@ -216,12 +254,12 @@ function render(){
   const ns=JSON.stringify([S.cur,S.steps,S.running]);
   if(ns!==sig&&!dragging){sig=ns;const box=$('steps');
     if(!S.steps.length)box.innerHTML='<div class="empty">No steps yet.<br><br>Tap <b>＋ Add step</b> or <b>⏺ Record</b>.</div>';
-    else box.innerHTML=S.steps.map((s,i)=>`<div class="step" data-i="${i}" onclick="pick(${i})" ondblclick="cmd('edit_step',{i:${i}})">
+    else box.innerHTML=S.steps.map((s,i)=>`<div class="step" data-i="${i}" onclick="pick(${i})" ondblclick="editStep(${i})">
       <div class="handle" onpointerdown="dragStart(event,${i})" title="Drag to move">⠿</div>
       <div class="num">${i+1}</div>
       <div class="desc"><div class="t">${s.name?`<b>${esc(s.name)}</b>`:''}${esc(s.desc)}</div>
         <div class="m">${s.wait?('then wait '+esc(s.wait)):''}${s.once?'<span class="tag once">only once</span>':''}${s.chance?`<span class="tag">🎲 ${s.chance}%</span>`:''}</div></div>
-      <div class="acts"><button title="Edit" onclick="event.stopPropagation();cmd('edit_step',{i:${i}})">✏️</button>
+      <div class="acts"><button title="Edit" onclick="event.stopPropagation();editStep(${i})">✏️</button>
         <button title="Copy" onclick="event.stopPropagation();cmd('copy_step',{i:${i}})">⧉</button>
         <button title="Test this step" onclick="event.stopPropagation();cmd('test_step',{i:${i}})">▶</button>
         <button title="Delete" onclick="event.stopPropagation();del(${i})">🗑</button></div></div>`).join('');
@@ -284,15 +322,206 @@ function dragStart(ev,i){
     if(to>=0&&to!==from){sel=to;cmd('move_step',{from,to})}else render()};
   addEventListener('pointermove',move);addEventListener('pointerup',up);
 }
-addEventListener('keydown',e=>{if(!S||S.running||e.target.tagName=='INPUT')return;
+addEventListener('keydown',e=>{if(!S||S.running||['INPUT','TEXTAREA','SELECT'].includes(e.target.tagName)||document.querySelector('.ovl'))return;
   if(e.key=='ArrowDown'){sel=Math.min(S.steps.length-1,sel+1);render()}
   if(e.key=='ArrowUp'){sel=Math.max(0,sel-1);render()}
-  if(e.key=='Enter')cmd('edit_step',{i:sel});if(e.key=='Delete')del(sel)});
+  if(e.key=='Enter')editStep(sel);if(e.key=='Delete')del(sel)});
+
+// ================= step editor =================
+let META=null; const EDS={}; let EDN=0;
+async function meta(){ if(!META){const r=await fetch('/api/meta',{headers:{'X-KP':TOKEN}});META=await r.json()} return META }
+async function job(kind,args){
+  const d=await cmd('job',Object.assign({kind},args||{})); if(!d||!d.job)return {};
+  for(let k=0;k<1200;k++){await new Promise(r=>setTimeout(r,250));
+    const r=await fetch('/api/job?id='+d.job,{headers:{'X-KP':TOKEN}}); const j=await r.json();
+    if(j.done)return j}
+  return {}
+}
+const TYPES=[['click','🖱 Click'],['key','⌨ Key'],['link','🔗 Link'],['wait','⏱ Wait'],['read','🔍 Read'],
+ ['paste','📋 Paste'],['group','🗂 Group'],['find','🎯 Find'],['count','🔢 Count'],['set','🧮 Set var'],
+ ['if','🔀 If var'],['ai','🤖 AI reply']];
+function DEF(t,M){return ({
+ click:{x:0,y:0,button:'Left',times:1,tmin:0.5,tmax:1,amin:0,amax:2},
+ key:{key:'Right Arrow (next)',times:1,tmin:0.5,tmax:1,amin:0,amax:2},
+ link:{url:'',browser:'',profile_dir:'',profile_name:'',maximize:true,new_window:false,private:false,amin:3,amax:5},
+ wait:{amin:2,amax:2},
+ read:{x:600,y:400,aw:300,ah:60,method:'auto',mmode:'contains',pattern:'',op:'>',num:0,allw:false,save_as:'',timeout:0,on_yes:'Continue',on_no:'Stop',amin:0,amax:1},
+ find:{keyword:'',fmode:'contains',whole:false,x:600,y:400,aw:600,ah:400,method:'auto',which:'first',n:1,nx:0,ny:0,near:'',button:'Left',dx:0,dy:0,timeout:0,on_yes:'Continue',on_no:'Stop',amin:0,amax:1},
+ count:{by:'count',keyword:'',fmode:'contains',whole:false,x:600,y:400,aw:600,ah:400,method:'auto',save_as:'count',use:'save',use_step:1,use_seq:'',use_n:'',op:'any',num:0,timeout:0,on_yes:'Continue',on_no:'Stop',amin:0,amax:1},
+ paste:{click_first:false,cx:0,cy:0,source:'fixed',text:'',x:600,y:400,aw:300,ah:60,method:'auto',pmode:'contains',pairs:[{find:'',paste:''}],nomatch:'default',default:'',enter:false,how:'paste',amin:0,amax:1},
+ group:{steps:[],times:1,tmin:0.5,tmax:1,amin:0,amax:1},
+ set:{var:'',op_set:'+',value:'1',keep:false,amin:0,amax:0},
+ if:{var:'',op:'=',value:'',on_yes:'Continue',on_no:'Continue',amin:0,amax:0},
+ ai:{ai_src:'box',ai_text:'{read}',prompt:M.ai_prompt,min_words:10,save_as:'reply',model:M.ai_model,x:600,y:400,aw:600,ah:300,on_yes:'Continue',on_no:'Stop',amin:0,amax:1}
+})[t]}
+function V(id,k,v){const e=EDS[id];e.E[k]=v;e.dirty=true}
+function N(id,k,v){V(id,k,v===''?'':(isNaN(+v)?v:+v))}
+function R(id){EDS[id].render()}
+function chips(id,k,opts,cb){const E=EDS[id].E;return `<div class="chips">${opts.map(o=>{const [v,t]=Array.isArray(o)?o:[o,o];
+  return `<button class="chip ${String(E[k])===String(v)?'on':''}" onclick='V(${id},"${k}",${JSON.stringify(v)});${cb||''}R(${id})'>${esc(t)}</button>`}).join('')}</div>`}
+function tog(id,k,t){const E=EDS[id].E;return `<div class="tog ${E[k]?'on':''}" onclick='V(${id},"${k}",${!E[k]});R(${id})'><i></i>${esc(t)}</div>`}
+function inp(id,k,ph,cls){const E=EDS[id].E;return `<input class="in ${cls||'w'}" value="${esc(E[k]??'')}" placeholder="${esc(ph||'')}" oninput='V(${id},"${k}",this.value)'>`}
+function num(id,k,cls){const E=EDS[id].E;return `<input class="in ${cls||'n'}" inputmode="decimal" value="${esc(E[k]??'')}" oninput='N(${id},"${k}",this.value)'>`}
+function ta(id,k,ph){const E=EDS[id].E;return `<textarea class="ta" placeholder="${esc(ph||'')}" oninput='V(${id},"${k}",this.value)'>${esc(E[k]??'')}</textarea>`}
+function selF(id,k,opts,blank){const E=EDS[id].E;return `<select class="sl" onchange='V(${id},"${k}",this.value);R(${id})'>${blank!==undefined?`<option value="">${esc(blank)}</option>`:''}${opts.map(o=>{const [v,t]=Array.isArray(o)?o:[o,o];return `<option value="${esc(v)}" ${String(E[k])===String(v)?'selected':''}>${esc(t)}</option>`}).join('')}</select>`}
+function F(label,html){return `<div class="f"><label>${label}</label>${html}</div>`}
+function sec(h,body,hint){return `<div class="sec"><div class="h">${h}</div>${body}${hint?`<div class="hint">${hint}</div>`:''}</div>`}
+
+async function pickInto(id,kx,ky){const r=await job('pick');if(r.x!=null){V(id,kx,r.x);V(id,ky,r.y);R(id);toast('📍 '+r.x+', '+r.y)}}
+async function boxInto(id){const r=await job('box');if(r.x!=null){const E=EDS[id].E;Object.assign(E,{x:r.x,y:r.y,aw:r.aw,ah:r.ah});
+  if('whole' in E)E.whole=false;R(id);toast('▭ box '+r.aw+'×'+r.ah)}}
+function showBox(id){const E=EDS[id].E;job('show',{x:E.x,y:E.y,aw:E.aw,ah:E.ah})}
+function boxUI(id,txt){const E=EDS[id].E;return `<div class="f"><button class="btn-add mini" onclick="boxInto(${id})">▭ Draw box on screen</button>
+  <button class="mini" onclick="showBox(${id})">👁 Show box</button><button class="mini" onclick="pickInto(${id},'x','y')">📍 Pick centre</button></div>
+  ${F('Centre X / Y',num(id,'x')+num(id,'y'))}${F('Box W / H',num(id,'aw')+num(id,'ah'))}${txt?`<div class="hint">${txt}</div>`:''}`}
+function methodUI(id){return F('Read with',chips(id,'method',[['auto','Auto'],['uia','Windows text'],['ocr','OCR (picture)']]))}
+function timesUI(id){const E=EDS[id].E;return sec('🔁 Repeat',F('How many times',`<input class="in n" value="${esc(E.times_expr||E.times||1)}" oninput='V(${id},"times_expr",this.value);V(${id},"times",this.value)'>`)
+  +F('Gap between (s)',num(id,'tmin')+'–'+num(id,'tmax')),'A number, or a formula like n/10, round(N*40/100), min(n,50)')}
+function branchUI(id){const E=EDS[id].E,M=META;let h='';
+  for(const [side,title] of [['yes',E.type=='find'?'✔ If found (after clicking)':E.type=='ai'?'✔ If the AI wrote a reply':'✔ If yes / true'],['no',E.type=='find'?'✖ If not found':E.type=='ai'?'✖ If it failed':'✖ If not']]){
+    const a=E['on_'+side];const sp=E[side+'_set']||{};
+    let ex='';
+    if(a=='Go to step')ex=F('Step number',num(id,side+'_step'));
+    if(a=='Go to sequence'||a=='Run sequence & return')ex=F('Sequence',selF(id,side+'_seq',M.seqs));
+    if(a=='Open project')ex=F('Project',selF(id,side+'_project',M.projects,'(choose)'));
+    const ops=[['','No change'],['+','➕ Add'],['-','➖ Subtract'],['=','= Set to'],['formula','🧮 Formula']];
+    const cur=sp.var?(sp.op||'='):'';
+    h+=`<div class="br ${side=='no'?'no':''}"><b>${title}</b>${chips(id,'on_'+side,M.actions)}${ex}
+     <div class="hint" style="margin-top:8px">🧮 and change a variable:</div>
+     <div class="chips">${ops.map(([v,t])=>`<button class="chip ${cur===v?'on':''}" onclick='setBr(${id},"${side}","${v}")'>${t}</button>`).join('')}</div>
+     ${cur?`<div class="f"><input class="in" style="width:130px" list="dl_vars" placeholder="variable" value="${esc(sp.var||'')}" oninput='brv(${id},"${side}","var",this.value)'>
+       <span>${cur=='+'?'+':cur=='-'?'−':'='}</span><input class="in w" placeholder="value" value="${esc(sp.value??'1')}" oninput='brv(${id},"${side}","value",this.value)'></div>`:''}</div>`}
+  return sec('➡ Then',F('Keep checking up to',num(id,'timeout')+' sec')+h)}
+function setBr(id,side,op){const E=EDS[id].E;if(!op){delete E[side+'_set']}else{E[side+'_set']=Object.assign({var:'',value:'1'},E[side+'_set']||{},{op})}EDS[id].dirty=true;R(id)}
+function brv(id,side,k,v){const E=EDS[id].E;E[side+'_set']=E[side+'_set']||{op:'+'};E[side+'_set'][k]=v;EDS[id].dirty=true}
+
+const PANELS={
+ click:id=>sec('🖱 Where',`<div class="f"><button class="btn-add mini" onclick="pickInto(${id},'x','y')">📍 Pick the point on screen</button></div>`+F('X / Y',num(id,'x')+num(id,'y'))+F('Click',chips(id,'button',['Left','Right','Double'])))+timesUI(id),
+ key:id=>{const E=EDS[id].E,M=META;const custom=!M.keys.includes(E.key);
+   return sec('⌨ Key',chips(id,'key',M.keys)+`<div class="hint" style="margin-top:10px">…or ANY key / combo:</div>
+   <div class="f"><input class="in w" placeholder="j · shift+j · ctrl+enter · F5" value="${custom?esc(E.key):''}" oninput='V(${id},"key",this.value||"Right Arrow (next)")'></div>
+   <div class="chips">${['j','k','e','shift+j','ctrl+enter','alt+left','F5','#','esc','tab'].map(k=>`<button class="chip mini" onclick='V(${id},"key","${k}");R(${id})'>${k}</button>`).join('')}</div>`)+timesUI(id)},
+ link:id=>{const E=EDS[id].E,M=META;const pro=(M.profiles[E.browser]||[]);
+   let pf='';if(E.browser){pf=F('Profile',`<select class="sl" onchange='lprof(${id},this.value)'><option value="">Last used profile</option>
+     ${pro.map(([d,n])=>`<option value="${esc(d)}|${esc(n)}" ${E.profile_dir==d?'selected':''}>${esc(n)} [${esc(d)}]</option>`).join('')}
+     ${M.vars.map(v=>`<option value="{${v}}|{${v}}" ${E.profile_dir=='{'+v+'}'?'selected':''}>from variable {${v}}</option>`).join('')}</select>`)
+     +tog(id,'new_window','Open in a new window')+tog(id,'private','Incognito / InPrivate')}
+   return sec('🔗 Link',`<div class="f">${inp(id,'url','https://…')}</div><div class="f"><button class="mini" style="background:#e11d48;color:#fff" onclick="gmail(${id})">✉ Gmail search</button></div>`)
+     +sec('🌐 Open in',chips(id,'browser',[['','Default browser'],['Chrome','Chrome'],['Edge','Edge'],['{browser}','{browser} variable']],`V(${id},"profile_dir","");V(${id},"profile_name","");`)+pf+tog(id,'maximize','⛶ Open maximized (full size window)'))},
+ wait:id=>sec('⏱ Wait',F('Wait (sec)',num(id,'amin')+'–'+num(id,'amax')),'Two different numbers = a random time between them.'),
+ read:id=>{const E=EDS[id].E;let m='';
+   if(E.mmode=='number')m=F('The number is',chips(id,'op',['>','<','=','≥','≤'])+num(id,'num'));
+   else m=`<div class="f">${inp(id,'pattern',E.mmode=='regex'?'regex like \\(?[1-4]\\s+unread':'word or phrase (a | b | c = any)')}</div>`+(E.mmode!='regex'?chips(id,'allw',[[false,'Any of the words'],[true,'All of the words']]):'');
+   return sec('🔍 Where to read',boxUI(id)+methodUI(id))+sec('✔ It matches if',chips(id,'mmode',[['contains','Contains'],['equals','Equals'],['regex','Regex'],['number','Number']])+m
+     +F('Save number as',inp(id,'save_as','(optional) like n','n')))+branchUI(id)},
+ find:id=>{const E=EDS[id].E;let w='';
+   if(E.which=='number')w=F('Number',num(id,'n'));
+   if(E.which=='nearest')w=`<div class="f"><button class="mini" onclick="pickInto(${id},'nx','ny')">📍 Pick the spot</button>${num(id,'nx')}${num(id,'ny')}</div>`;
+   if(E.which=='next to word')w=F('Word near it',inp(id,'near','like Mary'));
+   return sec('🎯 Find this word / button',`<div class="f">${inp(id,'keyword','Accept | OK | Yes')}</div>`+chips(id,'fmode',[['contains','Contains'],['equals','Equals'],['regex','Regex']]))
+    +sec('🔍 Where',tog(id,'whole','Search the whole screen')+(E.whole?'':boxUI(id))+methodUI(id))
+    +sec('🖱 Click',F('🎲 Click chance',num(id,'chance')+'%')+F('If more than one',chips(id,'which',[['first','First'],['last','Last'],['number','Number'],['nearest','Nearest to spot'],['next to word','Next to word'],['random','Random (new each time)']]))+w
+      +F('Click',chips(id,'button',['Left','Right','Double']))+F('Offset X / Y',num(id,'dx')+num(id,'dy')))+branchUI(id)},
+ count:id=>{const E=EDS[id].E,M=META;let u='';
+   if(E.use=='step')u=F('Run step',num(id,'use_step'));if(E.use=='seq')u=F('Sequence',selF(id,'use_seq',M.seqs));
+   return sec('🔢 Get the number by',chips(id,'by',[['count','Counting a word'],['read','Reading the number']])
+     +(E.by=='count'?`<div class="f">${inp(id,'keyword','word to count (a | b = both)')}</div>`+chips(id,'fmode',[['contains','Contains'],['equals','Equals'],['regex','Regex']]):''))
+    +sec('🔍 Where',tog(id,'whole','Search the whole screen')+(E.whole?'':boxUI(id))+methodUI(id))
+    +sec('💾 Use it',F('Save it as',inp(id,'save_as','count','n'))+chips(id,'use',[['save','Just save it'],['step','Run a step N times'],['seq','Run a sequence N times']])+u
+      +(E.use!='save'?F('N =',inp(id,'use_n','count  or  round(count*40/100)')):'')
+      +F('Check',chips(id,'op',['any','=','>','<','≥','≤'])+(E.op!='any'?num(id,'num'):'')))+branchUI(id)},
+ paste:id=>{const E=EDS[id].E;let src='';
+   if(E.source=='fixed')src=`${ta(id,'text','text to paste - {reply} {user} {read} work')}`;
+   else src=boxUI(id)+methodUI(id)+F('Match',chips(id,'pmode',[['contains','Contains'],['equals','Equals'],['regex','Regex']]))
+     +`<div class="hint">If the screen text matches → paste:</div>`+(E.pairs||[]).map((p,k)=>`<div class="f"><input class="in w" placeholder="find" value="${esc(p.find)}" oninput='pairV(${id},${k},"find",this.value)'><span>→</span><input class="in w" placeholder="paste" value="${esc(p.paste)}" oninput='pairV(${id},${k},"paste",this.value)'><button class="mini" onclick="pairDel(${id},${k})">✖</button></div>`).join('')
+     +`<button class="mini" onclick="pairAdd(${id})">＋ Add pair</button>`+F('No match',chips(id,'nomatch',[['default','Paste default'],['skip','Skip'],['stop','Stop']]))+(E.nomatch=='default'?F('Default',inp(id,'default')):'');
+   return sec('📍 Where',tog(id,'click_first','Click a spot first')+(E.click_first?`<div class="f"><button class="mini" onclick="pickInto(${id},'cx','cy')">📍 Pick</button>${num(id,'cx')}${num(id,'cy')}</div>`:''))
+    +sec('📋 What to paste',chips(id,'source',[['fixed','Fixed text'],['ocr','Pick by OCR (pairs)']])+src)
+    +sec('⌨ How',chips(id,'how',[['paste','Paste'],['type','Type letters']])+tog(id,'enter','Press Enter after'))},
+ group:id=>{const E=EDS[id].E,M=META;const subs=E.steps||[];
+   return sec('🗂 Sub-steps',(subs.length?subs.map((s,k)=>`<div class="sub"><span class="num">${k+1}</span><span class="d">${esc(s.name?s.name+' · ':'')}${esc(subDesc(s))}</span>
+     <button class="mini" onclick="subEd(${id},${k})">✏</button><button class="mini" onclick="subMv(${id},${k},-1)">▲</button><button class="mini" onclick="subMv(${id},${k},1)">▼</button><button class="mini" onclick="subDel(${id},${k})">🗑</button></div>`).join(''):'<div class="hint">No sub-steps yet.</div>')
+     +`<button class="btn-add mini" style="margin-top:6px" onclick="subEd(${id},-1)">＋ Add sub-step</button>`)+timesUI(id)
+    +sec('🔁 Repeat for each value of a variable',selF(id,'foreach',M.vars,'(off)'),'Example: user = 0-10, then u/{user} in a link opens Gmail user 0…10')
+    +sec('👥 Run for each account',(E.accounts||[]).map((a,k)=>`<div class="sub"><span class="d">${esc([a.browser,a.profile_name||a.profile_dir,a.gmail?('Gmail '+(String(a.gmail).includes('@')?a.gmail:'u/'+a.gmail)):''].filter(Boolean).join(' · ')||'(same as the link)')}</span><button class="mini" onclick="accDel(${id},${k})">🗑</button></div>`).join('')
+      +`<div class="f"><button class="mini" onclick="accAll(${id},'Chrome')">＋ All Chrome profiles</button><button class="mini" onclick="accAll(${id},'Edge')">＋ All Edge profiles</button>
+        <button class="mini" onclick="accN(${id})">＋ Gmail u/0…u/N</button></div>`+((E.accounts||[]).length?tog(id,'acc_close','Close the browser window after each account'):''))},
+ set:id=>{const E=EDS[id].E;return sec('🧮 Set a variable',F('Variable',`<input class="in" style="width:160px" list="dl_vars" value="${esc(E.var||'')}" oninput='V(${id},"var",this.value)'>`)
+   +chips(id,'op_set',[['=','= Set to'],['+','➕ Add'],['-','➖ Subtract'],['formula','🧮 Formula']])+F('Value',inp(id,'value'))
+   +`<div class="chips">${[['++ (add 1)','+','1'],['-- (minus 1)','-','1'],['+ loop','+','loop'],['= 0 reset','=','0']].map(([t,o,v])=>`<button class="chip mini" onclick='V(${id},"op_set","${o}");V(${id},"value","${v}");R(${id})'>${t}</button>`).join('')}</div>`
+   +tog(id,'keep','Keep the new value after the run (saved)'),'Ready-made: {loop} loop number · {rep} repeat number in a group · {index} position in “repeat for each”')},
+ if:id=>{const E=EDS[id].E,M=META;return sec('🔀 If',F('Variable',`<input class="in" style="width:160px" list="dl_vars" value="${esc(E.var||'')}" oninput='V(${id},"var",this.value)'>`)+chips(id,'op',M.if_ops)+F('Value',inp(id,'value','number, text or {other}')))+branchUI(id)},
+ ai:id=>{const E=EDS[id].E,M=META;let src='';if(E.ai_src=='box')src=boxUI(id,'Draw the box around the mail text. It is read with OCR.');if(E.ai_src=='text')src=`<div class="f">${inp(id,'ai_text','{read}')}</div>`;
+   return sec('🔑 Gemini key: '+(M.gemini?'<span style="color:var(--ok)">✔ saved</span>':'<span style="color:var(--bad)">✖ not set</span>'),`<button class="mini" onclick="gkey(${id})">🔑 Set Gemini key</button>`)
+    +sec('1) What should the AI read?',chips(id,'ai_src',[['box','Screen box'],['whole','Whole screen'],['text','Text / variable']])+src)
+    +sec('2) What should it write?',ta(id,'prompt')+`<div class="hint">{text} = what it read · {min} = the word count</div>`+F('At least',num(id,'min_words')+'words'))
+    +sec('3) Save the reply as',F('{ … }',inp(id,'save_as','reply','n'))+F('Model',inp(id,'model')+`<button class="mini" onclick="models(${id})">🔄 Load models</button>`),'Then a 📋 Paste step with {reply} types it.')+branchUI(id)}
+};
+function subDesc(s){const t=TYPES.find(x=>x[0]==s.type);return (t?t[1]:s.type)+' '+(s.key||s.url||s.keyword||s.var||s.text||'')}
+function lprof(id,v){const [d,n]=v.split('|');V(id,'profile_dir',d||'');V(id,'profile_name',n||'')}
+async function gmail(id){const r=await job('gmail',{url:EDS[id].E.url||''});if(r.url){V(id,'url',r.url);R(id)}}
+async function gkey(id){const r=await job('gemini_key');META.gemini=!!r.gemini;R(id)}
+async function models(id){toast('Loading models…');const r=await job('models');if(r.error)return toast('✖ '+r.error);
+  const m=prompt('Models:\n'+r.models.join('\n')+'\n\nType the model to use:',EDS[id].E.model);if(m){V(id,'model',m);R(id)}}
+function pairV(id,k,f,v){EDS[id].E.pairs[k][f]=v;EDS[id].dirty=true}
+function pairAdd(id){EDS[id].E.pairs=(EDS[id].E.pairs||[]).concat([{find:'',paste:''}]);R(id)}
+function pairDel(id,k){EDS[id].E.pairs.splice(k,1);R(id)}
+function subMv(id,k,d){const a=EDS[id].E.steps,j=k+d;if(j<0||j>=a.length)return;[a[k],a[j]]=[a[j],a[k]];EDS[id].dirty=true;R(id)}
+function subDel(id,k){if(confirm('Delete sub-step '+(k+1)+'?')){EDS[id].E.steps.splice(k,1);EDS[id].dirty=true;R(id)}}
+function subEd(id,k){const E=EDS[id].E;const st=k>=0?E.steps[k]:null;
+  openEditor(st,(k>=0?'Sub-step '+(k+1):'New sub-step'),out=>{if(k>=0)E.steps[k]=out;else E.steps.push(out);EDS[id].dirty=true;R(id)},true)}
+function accDel(id,k){EDS[id].E.accounts.splice(k,1);R(id)}
+function accAll(id,b){const P=META.profiles[b]||[];if(!P.length)return toast('No '+b+' profiles found');
+  const E=EDS[id].E;E.accounts=(E.accounts||[]).concat(P.map(([d,n])=>({browser:b,profile_dir:d,profile_name:n,gmail:''})));R(id)}
+function accN(id){const n=+prompt('How many Gmail accounts in one browser?','5');if(!(n>0))return;const E=EDS[id].E;
+  E.accounts=(E.accounts||[]).concat([...Array(Math.min(50,n)).keys()].map(k=>({browser:'',profile_dir:'',profile_name:'',gmail:String(k)})));R(id)}
+
+async function openEditor(step,title,onSave,local){
+  const M=await meta(); const id=++EDN;
+  const E=JSON.parse(JSON.stringify(step||DEF('click',M))); E.type=E.type||'click';
+  for(const [k,v] of Object.entries(DEF(E.type,M)))if(!(k in E))E[k]=v;
+  if(E.times_expr)E.times=E.times_expr;
+  if(E.type=='find'&&E.chance==null)E.chance=100;
+  const o=document.createElement('div');o.className='ovl';
+  o.innerHTML=`<div class="ed"><div class="top"><h3>${esc(title)}</h3><button class="ghost" onclick="edClose(${id})">✕</button></div>
+   <div class="body" id="edb${id}"></div><div class="bot"><button class="cancel" onclick="edClose(${id})">Cancel</button>
+   ${local?'':`<button class="mini" onclick="edTest(${id})">▶ Test</button>`}<button class="save" onclick="edSave(${id})">✔ Save</button></div></div>`;
+  o.addEventListener('click',e=>{if(e.target===o)edClose(id)});
+  document.body.appendChild(o);
+  EDS[id]={E,o,onSave,local,dirty:false,err:'',render(){
+    const b=$('edb'+id);const y=b.scrollTop;const E=this.E;
+    b.innerHTML=`<datalist id="dl_vars">${M.vars.map(v=>`<option value="${esc(v)}">`).join('')}</datalist>`
+     +sec('Step',F('Name',inp(id,'name','(optional)'))+F('Runs',chips(id,'run',[['every','Every loop'],['once','Only once (first loop)']]))
+      +`<div class="types">${TYPES.map(([t,l])=>`<button class="chip ${E.type==t?'on':''}" onclick="edType(${id},'${t}')">${l}</button>`).join('')}</div>`)
+     +(PANELS[E.type]?PANELS[E.type](id):'')
+     +(E.type!='wait'?sec('⏱ Then wait',F('Seconds',num(id,'amin')+'–'+num(id,'amax'))):'')
+     +(this.err?`<div class="err">${esc(this.err)}</div>`:'');
+    b.scrollTop=y}};
+  EDS[id].render();
+}
+function edType(id,t){const e=EDS[id];const keep={name:e.E.name,run:e.E.run,amin:e.E.amin,amax:e.E.amax};
+  e.E=Object.assign({},DEF(t,META),keep,{type:t});if(t=='find')e.E.chance=100;e.dirty=true;e.render()}
+function edClose(id){const e=EDS[id];if(e.dirty&&!confirm('Close without saving?'))return;e.o.remove();delete EDS[id]}
+function clean(E){const o=JSON.parse(JSON.stringify(E));if(o.type=='find'&&+o.chance>=100)delete o.chance;
+  if(['click','key','group'].includes(o.type)){if(isNaN(+o.times)){o.times_expr=String(o.times);o.times=1}else{o.times=+o.times;delete o.times_expr}}return o}
+async function edSave(id){const e=EDS[id];const st=clean(e.E);
+  if(e.local){const r=await cmd('check_step',{step:st});if(r&&r.ok===false){e.err=r.msg;e.render();return}
+    e.onSave(r.step||st);e.o.remove();delete EDS[id];return}
+  const r=await cmd('save_step',Object.assign({step:st},e.onSave));
+  if(r&&r.ok){sel=r.i;e.o.remove();delete EDS[id];sig=''}else{e.err=(r&&r.msg)||'Could not save';e.render()}}
+async function edTest(id){await cmd('test_step_data',{step:clean(EDS[id].E)})}
+async function editStep(i){const r=await fetch('/api/step?i='+i,{headers:{'X-KP':TOKEN}});const d=await r.json();
+  if(d.step)openEditor(d.step,'Step '+(i+1),{i})}
+function addStep(){openEditor(null,'New step',{i:-1,after:selIdx()})}
+
 async function poll(){
   try{const r=await fetch('/api/state',{headers:{'X-KP':TOKEN}}); if(r.status==200){S=await r.json();render()}}
   catch(e){}
 }
 setInterval(poll,250);poll();
+(function(){const m=location.hash.match(/edit=(\d+)/);if(m)setTimeout(()=>editStep(+m[1]),900);
+  if(location.hash.includes('new='))setTimeout(()=>{addStep();const t=location.hash.split('new=')[1];
+    setTimeout(()=>{const id=EDN;if(EDS[id])edType(id,t)},700)},900)})();
 addEventListener('beforeunload',()=>navigator.sendBeacon('/api/closed?t='+TOKEN));
 </script>
 </body></html>
