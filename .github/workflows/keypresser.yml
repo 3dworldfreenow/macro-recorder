@@ -748,6 +748,28 @@ jobs:
           $p | Stop-Process
           $srv | Stop-Process -ErrorAction SilentlyContinue
 
+      - name: Test any key / combo (j, shift+i, #, space, ctrl+a)
+        shell: pwsh
+        run: |
+          Remove-Item texttest_box.txt, anykey_log.txt -ErrorAction SilentlyContinue
+          Get-Process pwsh -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowTitle -eq "TextTest" } | Stop-Process -ErrorAction SilentlyContinue
+          Start-Process pwsh -ArgumentList "-NoProfile -File tests\texttest.ps1" -WorkingDirectory $pwd
+          Start-Sleep 7
+          (New-Object -ComObject WScript.Shell).AppActivate("TextTest") | Out-Null
+          $pos = (Get-Content texttest_pos.txt).Split(' ')
+          $steps = @(@{type="click"; name="box"; x=[int]$pos[4]; y=[int]$pos[5]; button="Left"; times=1; amin=0.4; amax=0.4})
+          foreach ($k in @("j", "shift+i", "#", "space")) { $steps += @{type="key"; key=$k; times=1; amin=0.3; amax=0.3} }
+          $mid = $steps.Count
+          foreach ($k in @("ctrl+a", "shift+z", "k")) { $steps += @{type="key"; key=$k; times=1; amin=0.3; amax=0.3} }
+          @{loops=1; steps=$steps} | ConvertTo-Json -Depth 8 | Set-Content seq_anykey.json -Encoding utf8
+          $a = "--mode sequence --seq-file $pwd\seq_anykey.json --start --no-settings --delay 1 --quit-when-done --log $pwd\anykey_log.txt"
+          Start-Process dist\KeyPresser\KeyPresser.exe -ArgumentList $a -PassThru | Wait-Process -Timeout 60 -ErrorAction SilentlyContinue
+          $box = (Get-Content texttest_box.txt -Raw -ErrorAction SilentlyContinue)
+          "text box: [$box]"
+          Get-Process pwsh -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowTitle -eq "TextTest" } | Stop-Process -ErrorAction SilentlyContinue
+          if ($box -cne "Zk") { throw "expected Zk (j, I, #, space typed, then ctrl+a selected all, shift+z + k replaced it)" }
+          "ANY KEY TEST PASSED"
+
       - name: Test Draw box (drag 300,300 -> 500,420)
         shell: pwsh
         run: |

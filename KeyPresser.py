@@ -130,6 +130,58 @@ KEYS = {
     "Delete": (Key.delete,),
     "N": ("n",),
 }
+
+
+KEY_MODS = {"ctrl": Key.ctrl, "control": Key.ctrl, "shift": Key.shift,
+            "alt": Key.alt, "win": Key.cmd, "windows": Key.cmd,
+            "cmd": Key.cmd}
+KEY_NAMES = {"enter": Key.enter, "return": Key.enter, "tab": Key.tab,
+             "esc": Key.esc, "escape": Key.esc, "space": Key.space,
+             "backspace": Key.backspace, "delete": Key.delete,
+             "del": Key.delete, "insert": Key.insert, "ins": Key.insert,
+             "up": Key.up, "down": Key.down, "left": Key.left,
+             "right": Key.right, "home": Key.home, "end": Key.end,
+             "pageup": Key.page_up, "pgup": Key.page_up,
+             "pagedown": Key.page_down, "pgdn": Key.page_down,
+             "capslock": Key.caps_lock, "menu": Key.menu,
+             "printscreen": Key.print_screen, "plus": "+", "minus": "-"}
+for _n in range(1, 13):
+    KEY_NAMES[f"f{_n}"] = getattr(Key, f"f{_n}")
+
+
+def parse_keys(name):
+    """'Right Arrow (next)' (from the list) or any combo you type:
+    j · shift+j · ctrl+enter · alt+left · F5 · # · ctrl+shift+t"""
+    if name in KEYS:
+        return KEYS[name]
+    txt = (name or "").strip()
+    if not txt:
+        raise ValueError("type a key, like j or ctrl+enter")
+    if len(txt) == 1:
+        return (txt,)
+    parts = [p.strip() for p in txt.split("+")]
+    if parts[-1] == "" and len(parts) >= 2:        # "ctrl++"
+        parts = parts[:-2] + ["+"]
+    out = []
+    for k, p in enumerate(parts):
+        low = p.lower()
+        last = k == len(parts) - 1
+        if not last:
+            if low not in KEY_MODS:
+                raise ValueError(f"\u201c{p}\u201d is not ctrl / shift / "
+                                 f"alt / win")
+            out.append(KEY_MODS[low])
+        elif low in KEY_NAMES:
+            out.append(KEY_NAMES[low])
+        elif low in KEY_MODS:
+            out.append(KEY_MODS[low])
+        elif len(p) == 1:
+            out.append(p.lower() if any(m in (Key.ctrl, Key.alt, Key.cmd)
+                                        for m in out) else p)
+        else:
+            raise ValueError(f"unknown key \u201c{p}\u201d (try: enter, "
+                             f"tab, esc, up, f5, a, 1 …)")
+    return tuple(out)
 # single keys the recorder turns into Key steps
 REC_KEYS = {Key.right: "Right Arrow (next)", Key.left: "Left Arrow (back)",
             Key.down: "Down Arrow", Key.up: "Up Arrow", Key.enter: "Enter",
@@ -3125,6 +3177,47 @@ class StepDialog(Dialog):
         self.label(kp, "Key:").pack(anchor="w")
         Choice(kp, self.key, list(KEYS), cols=4, size=11).pack(fill="x",
                                                                 pady=(2, 8))
+        self.key_any = tk.StringVar(value="" if self.key.get() in KEYS
+                                    else self.key.get())
+        ab_ = tk.Frame(kp, bg="#eef2ff", padx=sz(8), pady=sz(6))
+        ab_.pack(fill="x", pady=(0, 8))
+        self.label(ab_, "…or ANY key / combo (type it):").pack(anchor="w")
+        ar_ = tk.Frame(ab_, bg=ab_["bg"])
+        ar_.pack(fill="x", pady=(2, 2))
+        ae_ = tk.Entry(ar_, textvariable=self.key_any, font=(FONT, sz(15)),
+                       **FIELD)
+        ae_.pack(side="left", fill="x", expand=True, ipady=sz(5))
+        soft_button(ar_, "⌨", lambda: (ae_.focus_set(), open_touch_keyboard()),
+                    size=12, padx=10, pady=3).pack(side="left", padx=(6, 0))
+        soft_button(ar_, "✖", lambda: self.key_any.set(""), size=12, padx=10,
+                    pady=3).pack(side="left", padx=(4, 0))
+        qr_ = tk.Frame(ab_, bg=ab_["bg"])
+        qr_.pack(fill="x", pady=(2, 0))
+        for t_ in ("j", "k", "e", "shift+j", "ctrl+enter", "F5", "#"):
+            soft_button(qr_, t_, lambda v=t_: self.key_any.set(v), size=10,
+                        padx=6, pady=2).pack(side="left", padx=(0, 4))
+        self.key_info = self.label(ab_, "", size=10, bold=False)
+        self.key_info.pack(anchor="w", pady=(2, 0))
+        self.label(ab_, "Examples: j · shift+j · ctrl+enter · alt+left · F5 · "
+                        "ctrl+shift+t · esc · space", size=10, bold=False,
+                   fg="#666").pack(anchor="w")
+
+        def _ka(*a):
+            t_ = self.key_any.get().strip()
+            if not t_:
+                self.key_info.config(text="(empty = use the key chosen above)",
+                                     fg="#666")
+                return
+            try:
+                parse_keys(t_)
+                self.key_info.config(text=f"✔ will press:  {t_}",
+                                     fg="#059669")
+            except ValueError as e:
+                self.key_info.config(text=f"✖ {e}", fg=RED)
+        self.key_any.trace_add("write", _ka)
+        self.key.trace_add("write", lambda *a: self.key_any.set("")
+                           if self.key.get() in KEYS else None)
+        _ka()
 
         # --- repeat (click + key)
         rp = self.repeat_panel = tk.Frame(self.area, bg=self.BG)
@@ -4521,7 +4614,14 @@ class StepDialog(Dialog):
             st.update(x=int(fnum(self.x.get())), y=int(fnum(self.y.get())),
                       button=self.btn.get())
         elif k == "key":
-            st["key"] = self.key.get()
+            any_ = self.key_any.get().strip()
+            if any_:
+                try:
+                    parse_keys(any_)
+                except ValueError as e:
+                    messagebox.showerror("Step", f"Key: {e}", parent=self)
+                    return
+            st["key"] = any_ or self.key.get()
         elif k == "read":
             st.update(x=int(fnum(self.x.get())), y=int(fnum(self.y.get())),
                       aw=int(fnum(self.aw.get(), 300)),
@@ -5387,14 +5487,29 @@ class RecordDoneDialog(Dialog):
 class KeyChooser(Dialog):
     def __init__(self, parent, current):
         super().__init__(parent, "Choose key")
-        self.var = tk.StringVar(value=current)
+        self.var = tk.StringVar(value=current if current in KEYS else "")
+        self.any = tk.StringVar(value="" if current in KEYS else current)
         self.label(self.body, "Tap a key:").pack(anchor="w")
         Choice(self.body, self.var, list(KEYS), cols=3, size=12
                ).pack(fill="x", pady=4)
+        self.label(self.body, "…or type ANY key / combo (j, shift+j, "
+                              "ctrl+enter, F5):").pack(anchor="w",
+                                                       pady=(8, 0))
+        tk.Entry(self.body, textvariable=self.any, font=(FONT, sz(15)),
+                 **FIELD).pack(fill="x", ipady=sz(5), pady=(2, 2))
+        self.err = self.label(self.body, "", size=10, bold=False, fg=RED)
+        self.err.pack(anchor="w")
         self.footer()
 
     def ok(self):
-        self.result = self.var.get()
+        a = self.any.get().strip()
+        if a:
+            try:
+                parse_keys(a)
+            except ValueError as e:
+                self.err.config(text=f"✖ {e}")
+                return
+        self.result = a or self.var.get() or "Right Arrow (next)"
         self.destroy()
 
 
@@ -6043,8 +6158,7 @@ class App:
                                     else s.get("key_on", True))
         Toggle(kf, "Press key", self.key_on).pack(fill="x", pady=8)
         k = a.key if a.key else s.get("key", "Right Arrow (next)")
-        self.key = tk.StringVar(value=k if k in KEYS
-                                else "Right Arrow (next)")
+        self.key = tk.StringVar(value=k)
         kr = tk.Frame(kf, bg=self.BG)
         kr.pack(fill="x", pady=4)
         self._lbl(kr, "Key:  ", bold=True).pack(side="left")
@@ -6896,7 +7010,10 @@ class App:
                 self.q.put(("mini_show", None))
 
     def press_key(self, name):
-        keys = KEYS.get(name, (Key.right,))
+        try:
+            keys = parse_keys(name)
+        except ValueError:
+            keys = (Key.right,)
         self.gate()
         self.sending = True
         try:
