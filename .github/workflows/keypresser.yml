@@ -774,6 +774,7 @@ jobs:
         shell: pwsh
         run: |
           python -m pip install flask waitress selenium
+          $env:KP_TOPMOST = "1"
           Remove-Item texttest_box.txt -ErrorAction SilentlyContinue
           Get-Process pwsh -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowTitle -eq "TextTest" } | Stop-Process -ErrorAction SilentlyContinue
           Start-Process pwsh -ArgumentList "-NoProfile -File tests\texttest.ps1" -WorkingDirectory $pwd
@@ -1348,6 +1349,7 @@ jobs:
             kp_server_home.png
             kp_server_pc.png
             server/server.py
+            kp_remote_screen.jpg
             kp_find_chance_run_1.png
             kp_find_chance_run_2.png
             kp_script_view.png

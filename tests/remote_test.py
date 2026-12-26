@@ -138,6 +138,7 @@ print("5) live screen")
 cmd("shot", every=1)
 wait_for(lambda: state()["shot_time"] > 0, 15, "a screenshot arrived")
 img = op.open(B + "/ui/pc/PC-1/shot.jpg").read()
+open(os.path.join(ROOT, "kp_remote_screen.jpg"), "wb").write(img)
 check(img[:2] == b"\xff\xd8" and len(img) > 2000,
       f"it is a JPEG ({len(img) // 1024} KB)")
 t1 = state()["shot_time"]
@@ -159,7 +160,11 @@ check(a.get("ok"), "remote type")
 a, dt = cmd("key", key="shift+1")
 check(a.get("ok"), f"remote key shift+1 in {dt:.2f}s")
 time.sleep(1)
-box = open(os.path.join(ROOT, "texttest_box.txt"), encoding="utf-8-sig").read()
+try:
+    box = open(os.path.join(ROOT, "texttest_box.txt"),
+               encoding="utf-8-sig").read()
+except OSError:
+    box = ""
 print("     text box:", repr(box))
 check(box == "hello remote!", "text box shows: hello remote!")
 

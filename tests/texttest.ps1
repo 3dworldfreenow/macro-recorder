@@ -8,6 +8,7 @@ public class D { [DllImport("user32.dll")] public static extern bool SetProcessD
 $f = New-Object Windows.Forms.Form
 $f.Text = "TextTest"; $f.Width = 460; $f.Height = 320
 $f.StartPosition = "Manual"; $f.Left = 540; $f.Top = 330; $f.BackColor = "White"
+if ($env:KP_TOPMOST) { $f.TopMost = $true }
 function L($text, $top) {
   $l = New-Object Windows.Forms.Label
   $l.Text = $text; $l.AutoSize = $true; $l.Left = 30; $l.Top = $top
