@@ -6,6 +6,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import urllib.parse
 import urllib.request
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -175,6 +176,21 @@ tick.kill()
 check(n_ / 5 >= 1, "🎬 stream mode works (speed depends on the PC; "
       "this test VM has no graphics card)")
 cmd("shot", every=1)
+
+print("5b) see / edit files from the server")
+txt = '{\n "keypresser_project": 1,\n "seqs": [],\n "pvars": {"from": "server"}\n}'
+a, _ = cmd("put_file", path="projects/Edited online.json", text=txt)
+check(a.get("ok"), f"save a project file from the server ({a.get('msg')})")
+a, _ = cmd("get_file", path="projects/Edited online.json")
+f_ = ui("GET", "/ui/pc/PC-1/file?path=" +
+        urllib.parse.quote("projects/Edited online.json"))
+check(a.get("ok") and f_.get("text") == txt,
+      f"read the file back on the server ({a.get('msg')})")
+a, _ = cmd("put_file", path="projects/Edited online.json", text="{bad json")
+check(not a.get("ok") and "JSON" in a.get("msg", ""),
+      f"bad JSON is refused ({a.get('msg')})")
+a, _ = cmd("get_file", path="../../Windows/win.ini")
+check(not a.get("ok"), f"other files can't be read ({a.get('msg')})")
 
 print("6) remote keyboard + click into the test window")
 subprocess.call(["powershell", "-NoProfile", "-Command",

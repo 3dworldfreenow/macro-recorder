@@ -66,6 +66,14 @@ The ☁ button turns green **☁ ✔** when connected, red **⚡ LIVE** when som
   tap the picture to click (if allowed on that PC). Live turns off by itself
   5 minutes after you close the page.
 
+- **⛶ Full screen:** live picture with ⌨ keyboard and 🖱 mouse (tap, double tap,
+  long press = right click, scroll), a key bar for phones, 📱 type box.
+- **📝 Files:** open `keypresser_settings.json` or any `projects/<name>.json` of
+  that PC in a code editor (find / replace, go to line, copy all, format, check
+  JSON, download, open a file from your computer). 💾 Save to PC checks the JSON,
+  keeps the old file as `.bak`, and restarts KeyPresser if that file is in use.
+- **⬆ Update app:** the PC downloads the newest KeyPresser and restarts.
+
 Without Live, each PC checks in every 15 seconds (tiny messages), so commands
 arrive within ~15 s.
 
@@ -74,3 +82,5 @@ arrive within ~15 s.
 - Each PC has its own token. Delete a PC on the server = that token stops working.
 - Remote keyboard/click is **off** unless allowed on the PC itself.
 - The server can only send the fixed list of commands above - nothing else runs.
+  Files: only `keypresser_settings.json` and `projects/*.json` can be read or
+  written (saved keys and tokens in the settings stay encrypted for that PC).

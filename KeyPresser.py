@@ -747,6 +747,20 @@ def _rhttp(method, path, body=None, raw=None, timeout=20, ctype=None):
         raise RuntimeError(f"cannot reach server ({e.reason})")
 
 
+def remote_file_path(rel):
+    """Only these files can be seen / edited from the server:
+    keypresser_settings.json and projects/<name>.json"""
+    rel = str(rel or "").replace("\\", "/").strip()
+    if rel == "keypresser_settings.json":
+        return SETTINGS_FILE
+    if rel.startswith("projects/") and rel.lower().endswith(".json"):
+        name = rel[len("projects/"):-5]
+        if name and "/" not in name and ".." not in name and \
+                safe_name(name) == name:
+            return os.path.join(PROJECTS_DIR, name + ".json")
+    raise ValueError("that file can't be opened from the server")
+
+
 STREAM_STATS = {"cap": 0.0, "enc": 0.0, "up": 0.0, "n": 0, "grabs": 0}
 
 
@@ -801,7 +815,7 @@ class RemoteClient:
 
     def __init__(self, app):
         self.app = app
-        self.live = False
+        self.live, self.pics = False, False
         self.connected = False
         self.err = ""
         self.last_ok = 0
@@ -857,18 +871,18 @@ class RemoteClient:
             time.sleep(0.03)
             if not (REMOTE["on"] and self.connected):
                 continue
-            streaming = self.live and 0 < self.shot_every <= 0.1
-            due = self.shot_now or (self.live and self.shot_every > 0 and
+            streaming = self.live and self.pics and 0 < self.shot_every <= 0.1
+            due = self.shot_now or (self.live and self.pics and self.shot_every > 0 and
                                     not streaming and
                                     time.time() - last >= self.shot_every)
-            change = self.live and self.shot_every == 0 and \
+            change = self.live and self.pics and self.shot_every == 0 and \
                 time.time() - last >= 0.5
             if not (due or change):
                 continue
             last = time.time()
             forced, self.shot_now = self.shot_now, False
             try:
-                fast = self.live and 0 < self.shot_every <= 0.5
+                fast = self.live and self.pics and 0 < self.shot_every <= 0.5
                 img, size = screen_jpeg(800 if fast else 960,
                                         38 if fast else 45)
                 import hashlib
@@ -895,9 +909,9 @@ class RemoteClient:
         conn, sent = None, 0
         while True:
             fr = self.frame
-            if not (self.live and self.shot_every and self.shot_every <= 0.1
+            if not (self.live and self.pics and self.shot_every and self.shot_every <= 0.1
                     and fr and fr[0] > sent):
-                if conn and not (self.live and 0 < self.shot_every <= 0.1):
+                if conn and not (self.live and self.pics and 0 < self.shot_every <= 0.1):
                     try:
                         conn.close()
                     except Exception:
@@ -944,7 +958,7 @@ class RemoteClient:
         last_h = None
         while True:
             iv = self.shot_every * 2
-            if not (self.live and REMOTE["on"] and self.connected and
+            if not (self.live and self.pics and REMOTE["on"] and self.connected and
                     0 < iv <= 0.2):
                 time.sleep(0.05)
                 continue
@@ -969,6 +983,7 @@ class RemoteClient:
     def _apply(self, r):
         was = self.live
         self.live = bool(r.get("live"))
+        self.pics = bool(r.get("pics", self.live))
         self.every = float(r.get("every", 15)) if self.live else \
             float(r.get("every", 15))
         if self.live and not was:
@@ -1053,8 +1068,16 @@ class RemoteClient:
                 self.shot_now = True
                 return self._ack(c, True, "picture sent")
             box = queue.Queue()
-            a.root.after(0, lambda: box.put(a.remote_exec(c)))
+            def on_main():
+                try:
+                    box.put(a.remote_exec(c))
+                except Exception as e_:
+                    box.put((False, str(e_)))
+            a.root.after(0, on_main)
             ok, msg = box.get(timeout=10)
+            if n == "get_file" and ok and isinstance(msg, dict):
+                _rhttp("POST", "/api/file", msg, timeout=60)
+                msg = f"sent {len(msg['text']) // 1024 + 1} KB"
             a.log(f"remote {n} {'ok' if ok else 'fail'} {msg}")
             self._ack(c, ok, msg)
             self.wake.set()                      # send fresh status now
@@ -7533,6 +7556,43 @@ class App:
             return True, f"{nm} = {val} (saved)"
         if n == "get_terms":
             return False, "search terms sync comes in the next update"
+        if n == "get_file":
+            rel = str(c.get("path", ""))
+            path = remote_file_path(rel)
+            if not self.args.no_settings:
+                self._save_settings()          # the file shows what you see
+            if not os.path.exists(path):
+                return False, "the file is not there"
+            with open(path, encoding="utf-8") as f:
+                text = f.read()
+            return True, {"path": rel, "text": text,
+                          "mtime": os.path.getmtime(path)}
+        if n == "put_file":
+            rel = str(c.get("path", ""))
+            path = remote_file_path(rel)
+            text = str(c.get("text", ""))
+            try:
+                data = json.loads(text)
+            except ValueError as e:
+                return False, f"not valid JSON: {e}"
+            if not isinstance(data, dict):
+                return False, "the file must be a JSON object { … }"
+            cur = os.path.normcase(os.path.abspath(path)) in (
+                os.path.normcase(os.path.abspath(SETTINGS_FILE)),
+                os.path.normcase(os.path.abspath(project_path(self.project))))
+            if cur and run and not c.get("force"):
+                return False, ("KeyPresser is running - stop it first, or "
+                               "tick “stop and restart”")
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            if os.path.exists(path):
+                shutil.copy2(path, path + ".bak")       # one step undo
+            with open(path, "w", encoding="utf-8") as f:
+                f.write(text)
+            if cur:                       # in use now: load it fresh
+                self.no_save = True
+                self.root.after(400, lambda: self._restart_app(False))
+                return True, "saved - KeyPresser restarts to load it"
+            return True, "saved"
         return False, "unknown command"
 
     def _restart_app(self, was_running):
@@ -10039,6 +10099,8 @@ class App:
 
     def close(self):
         self.stop.set()
+        if getattr(self, "no_save", False):          # a file was replaced
+            self.args.no_settings = True
         try:
             if self.webui:
                 self.webui.close_window()

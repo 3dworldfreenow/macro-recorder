@@ -33,7 +33,7 @@ ONLINE_SECS = 45      # no heartbeat for this long = offline
 APP_CMDS = {"start", "stop", "pause", "resume", "restart_project",
             "open_project", "restart_app", "skip_step", "goto_step",
             "next_loop", "set_var", "shot", "get_terms", "update_app",
-            "check_update"}
+            "check_update", "get_file", "put_file"}
 KEY_CMDS = {"key", "type", "click", "scroll"}          # need "allow remote keyboard"
 
 app = Flask(__name__)
@@ -103,8 +103,9 @@ def _take_cmds(st):
 
 
 def _reply(st):
-    live = st["live_until"] > time.time()
-    return {"cmds": _take_cmds(st), "live": live,
+    pics = st["live_until"] > time.time()
+    live = pics or st.get("quick_until", 0) > time.time()
+    return {"cmds": _take_cmds(st), "live": live, "pics": pics,
             "every": 1.5 if live else HB_SLOW,
             "shot_every": st["status"].get("_shot_every", 2) if live else 0}
 
@@ -134,7 +135,8 @@ def api_wait(name):
         st = pc_state(name)
         st["last_seen"] = time.time()
         while not st["queue"] and time.time() < end \
-                and st["live_until"] > time.time():
+                and max(st["live_until"], st.get("quick_until", 0)) \
+                > time.time():
             st["cond"].wait(min(1.0, end - time.time()))
         st["last_seen"] = time.time()
         return jsonify(_reply(st))
@@ -158,6 +160,21 @@ def api_shot(name):
         fr.append(now)
         del fr[:-120]
         st["cond"].notify_all()                 # wake waiting dashboards
+    return jsonify(ok=True)
+
+
+@app.post("/api/file")
+@pc_auth
+def api_file(name):
+    """A PC sends a settings / project file (asked by get_file)."""
+    d = request.get_json(silent=True) or {}
+    path, text = str(d.get("path", "")), d.get("text")
+    if not isinstance(text, str) or len(text) > 5_000_000:
+        return jsonify(error="bad file"), 400
+    with LOCK:
+        st = pc_state(name)
+        st.setdefault("files", {})[path] = {
+            "text": text, "time": time.time(), "mtime": d.get("mtime", 0)}
     return jsonify(ok=True)
 
 
@@ -247,6 +264,22 @@ def home():
     return render_template_string(HOME_HTML)
 
 
+@app.get("/ui/pc/<name>/file")
+@login_required
+def ui_file(name):
+    pc_by_name(name)
+    with LOCK:
+        f = pc_state(name).get("files", {}).get(request.args.get("path", ""))
+        return jsonify(f or {})
+
+
+@app.get("/pc/<name>/files")
+@login_required
+def files_page(name):
+    pc_by_name(name)
+    return render_template_string(FILES_HTML, name=name)
+
+
 @app.get("/pc/<name>")
 @login_required
 def pc_page(name):
@@ -295,6 +328,9 @@ def ui_state(name):
         st = pc_state(name)
         if request.args.get("live") == "1":            # page is watching
             st["live_until"] = time.time() + LIVE_SECS
+            st["cond"].notify_all()
+        if request.args.get("quick") == "1":   # file editor: fast commands,
+            st["quick_until"] = time.time() + 60          # no pictures
             st["cond"].notify_all()
         return jsonify(summary(name))
 
@@ -503,6 +539,7 @@ border:3px solid #22c55e;border-radius:50%;pointer-events:none;display:none;
 transform:translate(-50%,-50%)}
 </style></head><body>
 <header><a href=/>⬅</a><b>{{name}}</b><span id=badge></span><span style="flex:1"></span>
+<a href="/pc/{{name|urlencode}}/files" style="background:#ffffff1f;padding:8px 11px;border-radius:10px">📝 Files</a>
 <button id=livebtn onclick=toggleLive()>⚡ Live</button></header><div class=bar></div>
 <main><div class="grid two">
 <div>
@@ -751,6 +788,166 @@ setInterval(()=>{if(!fsOn)return; const age=S.shot_time?Math.max(0,Date.now()/10
  document.getElementById('fsinfo').textContent=(S.online?'':'offline · ')+(live?(streaming?S.fps:fps).toFixed(1)+' pictures/s':'')+(age!=null&&age>3?' · picture '+Math.round(age)+' s old':'');
  const bar=document.getElementById('fsbar');},700);
 paint(); tick(); setInterval(tick,1000);
+</script></body></html>"""
+
+
+FILES_HTML = r"""<!doctype html><html><head><meta name=viewport
+content="width=device-width,initial-scale=1"><title>{{name}} - files</title>
+<link rel=stylesheet href="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/codemirror.min.css">
+<link rel=stylesheet href="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/addon/dialog/dialog.min.css">
+<link rel=stylesheet href="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/addon/fold/foldgutter.min.css">
+<link rel=stylesheet href="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/theme/material-darker.min.css">
+<style>""" + BASE_CSS + r"""
+html,body{height:100%}body{display:flex;flex-direction:column}
+#tools{display:flex;flex-wrap:wrap;gap:6px;align-items:center;padding:8px 10px;
+background:#fff;border-bottom:1px solid #e2e8f0}
+#tools button{padding:8px 11px;font-size:14px}#tools select{padding:7px;font-size:15px}
+#tools .sep{width:1px;height:26px;background:#e2e8f0}
+#wrap{flex:1;min-height:0;position:relative}
+.CodeMirror,#plain{position:absolute;inset:0;height:100%!important;font-size:14px;
+font-family:Consolas,Menlo,monospace}#plain{width:100%;border:0;padding:8px;resize:none}
+#msg{padding:6px 12px;font-size:13px;background:#eef2ff;color:#3730a3;min-height:28px;
+display:flex;gap:10px;align-items:center;flex-wrap:wrap}#msg.bad{background:#ffe4e6;color:#be123c}
+#msg.ok{background:#dcfce7;color:#15803d}.dirty{color:#e11d48;font-weight:700}
+.cm-err-line{background:#fecdd3!important}
+body.dark #tools{background:#1e293b;border-color:#334155}body.dark{background:#0f172a}
+body.dark #msg{background:#1e293b;color:#cbd5e1}body.dark #plain{background:#212121;color:#eee}
+@media(max-width:640px){ #tools button{padding:7px 9px;font-size:13px}#tools .lbl{display:none}
+#tools .sep{display:none}#fsel{flex:1 1 100%;order:-1}}
+</style></head><body>
+<header><a href="/pc/{{name|urlencode}}">⬅</a><b>📝 {{name}}</b><span id=badge></span>
+<span style="flex:1"></span><span id=ver class=muted style="color:#c7d2fe"></span></header><div class=bar></div>
+<div id=tools>
+ <select id=fsel onchange="pick()"></select>
+ <button onclick="load()" title="Get the file from the PC again">⟳<span class=lbl> Reload</span></button>
+ <button class=main onclick="save()" title="Ctrl+S">💾<span class=lbl> Save to PC</span></button>
+ <label class=muted style="display:flex;gap:4px;align-items:center"><input type=checkbox id=force> stop &amp; restart if running</label>
+ <span class=sep></span>
+ <button onclick="find()" title="Ctrl+F">🔍<span class=lbl> Find</span></button>
+ <button onclick="ex('findNext')" title="Ctrl+G">⬇<span class=lbl> Next</span></button>
+ <button onclick="ex('findPrev')" title="Shift+Ctrl+G">⬆</button>
+ <button onclick="ex('replace')" title="Shift+Ctrl+F">⇄<span class=lbl> Replace</span></button>
+ <button onclick="ex('replaceAll')">⇄⇄<span class=lbl> All</span></button>
+ <button onclick="ex('jumpToLine')" title="Alt+G">↧<span class=lbl> Line</span></button>
+ <span class=sep></span>
+ <button onclick="copyAll()">📋<span class=lbl> Copy all</span></button>
+ <button onclick="pretty()">✨<span class=lbl> Format</span></button>
+ <button onclick="check(true)">✔<span class=lbl> Check</span></button>
+ <button onclick="wrapT()" id=wbtn>↩<span class=lbl> Wrap</span></button>
+ <button onclick="fontSz(1)">A+</button><button onclick="fontSz(-1)">A-</button>
+ <button onclick="down()">⬇<span class=lbl> Download</span></button>
+ <button onclick="upl.click()">⬆<span class=lbl> Open file</span></button>
+ <input type=file id=upl accept=".json,application/json,text/plain" style="display:none" onchange="openLocal(this)">
+ <button onclick="dark()">◐</button>
+</div>
+<div id=msg>Pick a file - it comes straight from the PC.</div>
+<div id=wrap><textarea id=plain style="display:none"></textarea></div>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/codemirror.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/mode/javascript/javascript.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/addon/dialog/dialog.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/addon/search/searchcursor.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/addon/search/search.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/addon/search/jump-to-line.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/addon/edit/matchbrackets.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/addon/edit/closebrackets.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/addon/fold/foldcode.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/addon/fold/foldgutter.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/addon/fold/brace-fold.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/addon/selection/active-line.min.js"></script>
+<script>
+const NAME={{name|tojson}}; const B='/ui/pc/'+encodeURIComponent(NAME);
+let S={}, cm=null, cur='', saved='', errLine=null, fsz=+(localStorage.kpFsz||14);
+const $=id=>document.getElementById(id);
+function msg(t,cls){const m=$('msg');m.className=cls||'';m.innerHTML=t}
+function esc(t){return String(t).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]))}
+async function api(p,opt){const r=await fetch(B+p,opt); if(r.status==401){location='/login';throw 0} return r.json()}
+// ---- editor (CodeMirror, or a plain box if it could not load)
+function setupEditor(){
+ if(window.CodeMirror){
+  cm=CodeMirror($('wrap'),{mode:{name:'javascript',json:true},lineNumbers:true,matchBrackets:true,
+   autoCloseBrackets:true,foldGutter:true,gutters:['CodeMirror-linenumbers','CodeMirror-foldgutter'],
+   styleActiveLine:true,lineWrapping:localStorage.kpWrap=='1',tabSize:2,indentUnit:1,
+   theme:document.body.classList.contains('dark')?'material-darker':'default',
+   extraKeys:{'Ctrl-S':()=>save(),'Cmd-S':()=>save(),'Ctrl-H':'replace','Alt-G':'jumpToLine'}});
+  cm.on('change',()=>{clearErr();dirty()});
+ } else { const p=$('plain');p.style.display='block';p.addEventListener('input',dirty);
+  p.addEventListener('keydown',e=>{if((e.ctrlKey||e.metaKey)&&e.key=='s'){e.preventDefault();save()}});
+  msg('Simple editor (the code editor could not load from the internet).') }
+ fontSz(0)}
+function getT(){return cm?cm.getValue():$('plain').value}
+function setT(t){if(cm){cm.setValue(t);cm.clearHistory()}else $('plain').value=t}
+function ex(c){if(cm){cm.focus();cm.execCommand(c)}else if(c.startsWith('find')||c.startsWith('replace'))find()}
+function find(){if(cm){cm.focus();cm.execCommand('find');return}
+ const q=prompt('Find:');if(!q)return;const p=$('plain');const i=p.value.indexOf(q,p.selectionEnd);
+ const j=i<0?p.value.indexOf(q):i;if(j<0){msg('Not found: '+esc(q),'bad');return}
+ p.focus();p.setSelectionRange(j,j+q.length)}
+function dirty(){const d=getT()!==saved;document.title=(d?'● ':'')+NAME+' - files';
+ const el=$('dmark');if(el)el.style.display=d?'':'none'}
+window.addEventListener('beforeunload',e=>{if(cur&&getT()!==saved){e.preventDefault();e.returnValue=''}});
+function wrapT(){const w=localStorage.kpWrap!='1';localStorage.kpWrap=w?'1':'0';if(cm)cm.setOption('lineWrapping',w)}
+function fontSz(d){fsz=Math.max(10,Math.min(26,fsz+d));localStorage.kpFsz=fsz;
+ const el=cm?cm.getWrapperElement():$('plain');el.style.fontSize=fsz+'px';if(cm)cm.refresh()}
+function dark(){const d=!document.body.classList.contains('dark');document.body.classList.toggle('dark',d);
+ localStorage.kpDark=d?'1':'0';if(cm)cm.setOption('theme',d?'material-darker':'default')}
+if(localStorage.kpDark=='1')document.body.classList.add('dark');
+function clearErr(){if(cm&&errLine!=null){cm.removeLineClass(errLine,'background','cm-err-line');errLine=null}}
+function check(show){clearErr();const t=getT();
+ try{const v=JSON.parse(t); if(typeof v!='object'||Array.isArray(v)||v===null)throw new Error('the file must be { … }');
+  if(show)msg('✔ Valid JSON - '+Object.keys(v).length+' top keys','ok'); return v}
+ catch(e){let ln=null,col=null;const m=/line (\d+) column (\d+)/.exec(e.message), p=/position (\d+)/.exec(e.message);
+  if(m){ln=+m[1]-1;col=+m[2]-1}else if(p){const pre=t.slice(0,+p[1]);ln=pre.split('\n').length-1;col=pre.length-pre.lastIndexOf('\n')-1}
+  if(cm&&ln!=null){errLine=ln;cm.addLineClass(ln,'background','cm-err-line');cm.setCursor({line:ln,ch:col});cm.scrollIntoView(null,120)}
+  msg('✖ Not valid JSON'+(ln!=null?' at line '+(ln+1)+', column '+(col+1):'')+': '+esc(e.message),'bad'); return null}}
+function pretty(){const v=check(false);if(!v)return;
+ if(cm){const c=cm.getCursor();cm.setValue(JSON.stringify(v,null,1));cm.setCursor(c)}else $('plain').value=JSON.stringify(v,null,1);
+ msg('✨ Formatted','ok')}
+async function copyAll(){const t=getT();
+ try{await navigator.clipboard.writeText(t)}catch(e){const a=document.createElement('textarea');a.value=t;
+  document.body.appendChild(a);a.select();document.execCommand('copy');a.remove()}
+ msg('📋 Copied '+t.length.toLocaleString()+' characters','ok')}
+function down(){if(!cur)return;const a=document.createElement('a');
+ a.href=URL.createObjectURL(new Blob([getT()],{type:'application/json'}));
+ a.download=NAME+' - '+cur.split('/').pop();a.click()}
+function openLocal(inp){const f=inp.files[0];if(!f)return;const r=new FileReader();
+ r.onload=()=>{setT(String(r.result));dirty();check(true);msg('Opened '+esc(f.name)+' - press 💾 Save to PC to put it on '+esc(NAME))};
+ r.readAsText(f);inp.value=''}
+// ---- talk to the PC
+async function cmd(c,args){
+ const d=await api('/cmd',{method:'POST',headers:{'Content-Type':'application/json'},
+  body:JSON.stringify(Object.assign({cmd:c},args||{}))});
+ for(let i=0;i<120;i++){await new Promise(r=>setTimeout(r,i<20?250:1000));
+  const k=await api('/ack/'+d.id); if(k.id)return k}
+ return {ok:false,msg:'the PC did not answer - is it online?'}}
+function fileList(){return ['keypresser_settings.json'].concat((S.projects||[]).map(p=>'projects/'+p+'.json'))}
+function fillSel(){const sel=$('fsel'),L=fileList();if(sel._sig==L.join('|'))return;sel._sig=L.join('|');
+ sel.innerHTML='<option value="">- pick a file -</option>'+L.map(f=>`<option value="${esc(f)}"${f==cur?' selected':''}>${f=='keypresser_settings.json'?'⚙ ':'📁 '}${esc(f)}${S.project&&f=='projects/'+S.project+'.json'?'  (open now)':''}</option>`).join('')}
+function pick(){const v=$('fsel').value;if(!v)return;
+ if(cur&&getT()!==saved&&!confirm('You have changes that are not saved. Open the other file anyway?')){$('fsel').value=cur;return}
+ cur=v;history.replaceState(null,'','#'+encodeURIComponent(v));load()}
+async function load(){if(!cur)return;
+ if(getT()!==saved&&saved&&!confirm('Throw away your changes and get the file again?'))return;
+ msg('⏳ Asking '+esc(NAME)+' for '+esc(cur)+' …');
+ const before=(await api('/file?path='+encodeURIComponent(cur))).time||0;
+ const k=await cmd('get_file',{path:cur});
+ if(!k.ok){msg('✖ '+esc(k.msg||'failed'),'bad');return}
+ let f={};for(let i=0;i<40;i++){f=await api('/file?path='+encodeURIComponent(cur));if((f.time||0)>before)break;await new Promise(r=>setTimeout(r,250))}
+ if(!f.text&&f.text!==''){msg('✖ the file did not arrive','bad');return}
+ saved=f.text;setT(f.text);dirty();
+ msg(`✔ <b>${esc(cur)}</b> · ${(f.text.length/1024).toFixed(1)} KB · ${f.text.split('\n').length} lines · from the PC at ${new Date(f.time*1000).toLocaleTimeString()} <span id=dmark class=dirty style="display:none">● not saved</span>`,'ok')}
+async function save(){if(!cur){msg('Pick a file first','bad');return}
+ const v=check(false); if(!v)return;
+ const text=getT();
+ const live=cur=='keypresser_settings.json'||(S.project&&cur=='projects/'+S.project+'.json');
+ if(live&&!confirm('Save '+cur+' on '+NAME+'?\nKeypresser restarts there to load it (a copy of the old file is kept as .bak).'))return;
+ msg('⏳ Saving on '+esc(NAME)+' …');
+ const k=await cmd('put_file',{path:cur,text:text,force:$('force').checked});
+ if(k.ok){saved=text;dirty();msg('✔ '+esc(k.msg||'saved')+' <span id=dmark class=dirty style="display:none">● not saved</span>','ok')}
+ else msg('✖ '+esc(k.msg||'not saved'),'bad')}
+async function tick(){try{S=await api('/state?quick=1')}catch(e){return}
+ const st=S.online?S.state:'offline';$('badge').innerHTML=`<span class="dot ${st}"></span>${st}`;
+ $('ver').textContent=S.version?'KeyPresser '+S.version:'';fillSel()}
+setupEditor(); tick().then(()=>{const h=decodeURIComponent(location.hash.slice(1));
+ if(h&&fileList().includes(h)){cur=h;fillSel();$('fsel').value=h;load()}}); setInterval(tick,3000);
 </script></body></html>"""
 
 
