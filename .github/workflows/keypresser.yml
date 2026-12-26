@@ -682,7 +682,22 @@ jobs:
           $fnd = @{type="find"; keyword="Accept"; fmode="equals"; whole=$false; x=$cx; y=$cy; aw=480; ah=320; method="uia"; which="first"; button="Left"; dx=0; dy=0; on_yes="Continue"; on_no="Stop"; chance=33; amin=0.05; amax=0.05}
           @{loops=30; steps=@($fnd)} | ConvertTo-Json -Depth 8 | Set-Content seq_ch.json -Encoding utf8
           $a = "--mode sequence --seq-file $pwd\seq_ch.json --start --no-settings --delay 1 --quit-when-done --log $pwd\ch_log.txt"
-          Start-Process dist\KeyPresser\KeyPresser.exe -ArgumentList $a -PassThru | Wait-Process -Timeout 120 -ErrorAction SilentlyContinue
+          Add-Type -AssemblyName System.Drawing
+          $p = Start-Process dist\KeyPresser\KeyPresser.exe -ArgumentList $a -PassThru
+          $shot = 0
+          for ($t = 0; $t -lt 120 -and -not $p.HasExited; $t++) {
+            Start-Sleep -Milliseconds 500
+            if ($shot -lt 2 -and (Test-Path ch_log.txt)) {
+              $last = (Get-Content ch_log.txt -Tail 1)
+              $want = @("find skip", "find found")[$shot]
+              if ($last -match $want) {
+                $bmp = New-Object System.Drawing.Bitmap 1024, 768
+                [System.Drawing.Graphics]::FromImage($bmp).CopyFromScreen(0, 0, 0, 0, [System.Drawing.Size]::new(1024, 768))
+                $bmp.Save("$pwd\kp_find_chance_run_$($shot + 1).png"); $shot++
+              }
+            }
+          }
+          $p | Wait-Process -Timeout 120 -ErrorAction SilentlyContinue
           $found = @(Get-Content ch_log.txt | Select-String "find found").Count
           $skip = @(Get-Content ch_log.txt | Select-String "find skip").Count
           $clicks = @(Get-Content findtest_clicks.txt -ErrorAction SilentlyContinue).Count
@@ -692,6 +707,12 @@ jobs:
           if ($found -lt 2 -or $found -gt 20) { throw "33% of 30 should be about 10 (got $found)" }
           Get-Process pwsh -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowTitle -eq "FindTest" } | Stop-Process -ErrorAction SilentlyContinue
           "FIND CHANCE TEST PASSED"
+          $p = Start-Process dist\KeyPresser\KeyPresser.exe -ArgumentList "--no-settings --seq-file $pwd\seq_ch.json --open-step-editor 0 --dialog-zoom --dialog-scroll 0.33" -PassThru
+          Start-Sleep 8
+          $bmp = New-Object System.Drawing.Bitmap 1024, 768
+          [System.Drawing.Graphics]::FromImage($bmp).CopyFromScreen(0, 0, 0, 0, [System.Drawing.Size]::new(1024, 768))
+          $bmp.Save("$pwd\kp_find_chance_step.png")
+          $p | Stop-Process
 
       - name: Test Draw box (drag 300,300 -> 500,420)
         shell: pwsh
@@ -1210,6 +1231,9 @@ jobs:
             kp_new_look.png
             kp_open_project.png
             kp_variables.png
+            kp_find_chance_step.png
+            kp_find_chance_run_1.png
+            kp_find_chance_run_2.png
             kp_script_view.png
             kp_seq_list_projects.png
             kp_step_link_profile.png

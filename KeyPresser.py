@@ -141,6 +141,7 @@ CLICK_TYPES = ["Left", "Right", "Double"]
 FONT = "Segoe UI"
 SIZES = {"Small": 0.72, "Medium": 0.84, "Large": 1.0}
 DIALOG_SIZES = {}          # remembered sizes of the step window etc.
+DIALOG_TEST = {}           # test hooks: {"zoom": True, "scroll": 0.4}
 SCALE = SIZES["Medium"]
 
 
@@ -1827,6 +1828,11 @@ class Dialog(tk.Toplevel):
         if zoom:
             self.toggle_zoom()
         self.after(50, self._resize)
+        if DIALOG_TEST.get("zoom") and not zoom:
+            self.after(300, self.toggle_zoom)
+        if DIALOG_TEST.get("scroll") is not None:
+            self.after(900, lambda: self.canvas.yview_moveto(
+                DIALOG_TEST["scroll"]))
         self.grab_set()
         self.wait_window()
         if isinstance(self.parent, Dialog):      # back to the dialog below
@@ -5107,6 +5113,10 @@ class App:
             root.after(800, self.open_seq_list)
         if args.open_step_editor is not None:
             root.after(800, lambda: self.edit_step(args.open_step_editor))
+        if args.dialog_zoom:
+            DIALOG_TEST["zoom"] = True
+        if args.dialog_scroll is not None:
+            DIALOG_TEST["scroll"] = args.dialog_scroll
         if args.open_script:
             def _os():
                 self.open_script()
@@ -7688,6 +7698,8 @@ def main():
     p.add_argument("--open-step-editor", type=int, default=None)
     p.add_argument("--open-gmail", action="store_true")
     p.add_argument("--open-vars", action="store_true")
+    p.add_argument("--dialog-zoom", action="store_true")
+    p.add_argument("--dialog-scroll", type=float, default=None)
     p.add_argument("--open-script", default="")
     p.add_argument("--quit-after-pick", action="store_true")
     p.add_argument("--tab", default="")
