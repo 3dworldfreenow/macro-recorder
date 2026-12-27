@@ -1051,10 +1051,46 @@ font-family:Consolas,Menlo,monospace}#plain{width:100%;border:0;padding:8px;resi
 display:flex;gap:10px;align-items:center;flex-wrap:wrap}#msg.bad{background:#ffe4e6;color:#be123c}
 #msg.ok{background:#dcfce7;color:#15803d}.dirty{color:#e11d48;font-weight:700}
 .cm-err-line{background:#fecdd3!important}
+.vseg{display:inline-flex;border-radius:10px;overflow:hidden;border:1px solid #c7d2fe}
+.vseg button{border-radius:0!important;background:#eef2ff;color:#3730a3}.vseg button.on{background:#4f46e5;color:#fff}
+#stepsview{flex:1;min-height:0;overflow:auto;padding:10px;background:#f1f5f9}
+.stabs{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:8px}.stabs button{background:#fff;border:1px solid #e2e8f0}
+.stabs button.on{background:#4f46e5;color:#fff}.stabs small{opacity:.7}
+.sset{background:#fff;border-radius:12px;padding:8px 10px;margin-bottom:8px;border:1px solid #e2e8f0}
+.sset details{margin-top:6px}.sset summary{cursor:pointer;font-weight:600;color:#4338ca}
+.srow{display:flex;flex-wrap:wrap;gap:8px;align-items:flex-end;margin:6px 0}
+.sf{display:flex;flex-direction:column;font-size:12px;color:#64748b;gap:2px}.sf.full{width:100%}
+.sf input,.sf select,.sf textarea,.srow>input{font-size:14px;padding:6px 8px;border:1px solid #cbd5e1;border-radius:8px;color:#0f172a;background:#fff}
+.sf input.w{min-width:min(420px,80vw)}.sf textarea{width:100%;box-sizing:border-box;font-family:inherit}
+.sf.ck{flex-direction:row;align-items:center;gap:6px;font-size:13px;color:#334155;padding-bottom:6px}
+.scard{background:#fff;border:1px solid #e2e8f0;border-radius:12px;margin:6px 0;overflow:hidden}
+.scard.open{border-color:#818cf8;box-shadow:0 2px 12px #4f46e522}
+.shead{display:flex;gap:10px;align-items:flex-start;padding:9px 10px;cursor:pointer}
+.snum{min-width:28px;height:28px;border-radius:8px;background:#eef2ff;color:#4338ca;font-weight:700;display:flex;align-items:center;justify-content:center;font-size:13px}
+.sbody{flex:1;min-width:0;word-break:break-word;font-size:14px}.sbtn{display:flex;gap:3px;flex-shrink:0}
+.sbtn button{padding:5px 7px;font-size:13px;background:#f1f5f9}
+.badge{display:inline-block;font-size:11px;background:#f1f5f9;color:#475569;border-radius:6px;padding:1px 6px;margin-left:4px}
+.badge.once{background:#fef3c7;color:#92400e}
+.sform{padding:4px 12px 12px;border-top:1px dashed #e2e8f0;background:#fafbff}
+.ssec{margin-top:10px}.ssec>b{display:block;color:#4338ca;font-size:13px;margin-bottom:2px}
+.br{border-left:4px solid #22c55e;background:#f0fdf4;border-radius:8px;padding:6px 10px;margin:6px 0}
+.br.no{border-color:#f43f5e;background:#fff1f2}
+.gm{border:1px solid #fecaca;background:#fff7f7;border-radius:10px;padding:8px 10px;margin:8px 0}
+.gq{background:#0f172a;color:#a7f3d0;padding:6px 8px;border-radius:8px;font-size:13px;white-space:pre-wrap}
+.mono{font-family:Consolas,Menlo,monospace}
+.subs{margin:0 8px 8px 30px;border-left:3px solid #c7d2fe;padding-left:8px}
+.addrow{display:flex;gap:6px;margin:8px 0}.addrow select{padding:7px;border-radius:8px}
+.raw{margin-top:10px}.raw summary{cursor:pointer;color:#64748b;font-size:13px}.raw textarea{width:100%;box-sizing:border-box;font-family:Consolas,monospace;font-size:12.5px}
+.sprob{background:#fff1f2;color:#be123c;border:1px solid #fecdd3;border-radius:10px;padding:8px 10px;margin-bottom:8px;font-size:13px}
+body.dark #stepsview{background:#0f172a}body.dark .scard,body.dark .sset{background:#1e293b;border-color:#334155;color:#e2e8f0}
+body.dark .sform{background:#172033}body.dark .sf input,body.dark .sf select,body.dark .sf textarea{background:#0f172a;color:#e2e8f0;border-color:#334155}
+@media(max-width:640px){.shead{flex-wrap:wrap}.sbtn{width:100%;justify-content:flex-end}.subs{margin-left:10px}.sf input.w{min-width:70vw}}
+
 body.dark #tools{background:#1e293b;border-color:#334155}body.dark{background:#0f172a}
 body.dark #msg{background:#1e293b;color:#cbd5e1}body.dark #plain{background:#212121;color:#eee}
-@media(max-width:640px){ #tools button{padding:7px 9px;font-size:13px}#tools .lbl{display:none}
-#tools .sep{display:none}#fsel{flex:1 1 100%;order:-1}}
+@media(max-width:640px){ #tools{flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none;padding:6px 8px}#tools::-webkit-scrollbar{display:none}
+#tools>*{flex:0 0 auto}#tools button{padding:7px 9px;font-size:13px}#tools .lbl,header .lbl{display:none}#msg{font-size:12px;padding:4px 10px}
+#tools .sep{display:none}#fsel{flex:0 0 62vw!important;max-width:62vw}}
 </style></head><body>
 <header>{% if name %}<a href="/pc/{{name|urlencode}}">⬅</a><b>📝 {{name}}</b><span id=badge></span>
 {% else %}<a href="/">⬅</a><b>📚 Library</b><span class="muted lbl" style="color:#c7d2fe">files kept on the server - send them to any PC</span>{% endif %}
@@ -1068,6 +1104,8 @@ body.dark #msg{background:#1e293b;color:#cbd5e1}body.dark #plain{background:#212
  <button onclick="sendDlg()" title="Send this file to one or more PCs">📤<span class=lbl> Send to PCs</span></button>
  <button onclick="toLib()" id=tolib title="Keep a copy on the server">📚<span class=lbl> Copy to library</span></button>
  <button onclick="delLib()" id=dellib style="display:none" title="Delete from the library">🗑</button>
+ <span class=sep></span>
+ <span class=vseg><button id=vjson class=on onclick="view('json')">📝<span class=lbl> JSON</span></button><button id=vsteps onclick="view('steps')">🧩<span class=lbl> Steps</span></button></span>
  <span class=sep></span>
  <button onclick="find()" title="Ctrl+F">🔍<span class=lbl> Find</span></button>
  <button onclick="ex('findNext')" title="Ctrl+G">⬇<span class=lbl> Next</span></button>
@@ -1088,6 +1126,7 @@ body.dark #msg{background:#1e293b;color:#cbd5e1}body.dark #plain{background:#212
 </div>
 <div id=msg>Pick a file.</div>
 <div id=wrap><textarea id=plain style="display:none"></textarea></div>
+<div id=stepsview style="display:none"></div>
 <div id=dlgbg style="display:none;position:fixed;inset:0;background:#0008;z-index:60;align-items:center;justify-content:center;padding:10px">
  <div class=card id=dlg style="max-width:520px;width:100%;max-height:90vh;overflow:auto"></div></div>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/codemirror.min.js"></script>
@@ -1191,17 +1230,19 @@ async function load(force){if(!cur)return;
  if(extra.includes(cur)){msg('New file - not saved yet');return}
  if(isLib(cur)){const f=await jget('/ui/library/file?name='+encodeURIComponent(libName(cur)));
   if(f.error){msg('✖ '+esc(f.error),'bad');return}
-  saved=f.text;setT(f.text);msg(`✔ 📚 <b>${esc(libName(cur))}</b> · ${(f.text.length/1024).toFixed(1)} KB · ${f.text.split('\n').length} lines · on the server`,'ok');return}
+  saved=f.text;setT(f.text);afterLoad();msg(`✔ 📚 <b>${esc(libName(cur))}</b> · ${(f.text.length/1024).toFixed(1)} KB · ${f.text.split('\n').length} lines · on the server`,'ok');return}
  msg('⏳ Asking '+esc(NAME)+' for '+esc(cur)+' …');
  const before=(await jget(B+'/file?path='+encodeURIComponent(cur))).time||0;
  const k=await pcCmd(NAME,'get_file',{path:cur});
  if(!k.ok){msg('✖ '+esc(k.msg||'failed'),'bad');return}
  let f={};for(let i=0;i<40;i++){f=await jget(B+'/file?path='+encodeURIComponent(cur));if((f.time||0)>before)break;await sleep(250)}
  if(typeof f.text!='string'){msg('✖ the file did not arrive','bad');return}
- saved=f.text;setT(f.text);
+ saved=f.text;setT(f.text);afterLoad();
  msg(`✔ <b>${esc(cur)}</b> · ${(f.text.length/1024).toFixed(1)} KB · ${f.text.split('\n').length} lines · from the PC at ${new Date(f.time*1000).toLocaleTimeString()}`,'ok')}
+function blockers(){if(VIEW!='steps'){try{const o=JSON.parse(getT());if(isProject(o))P=o;else return false}catch(e){return false}}
+ const pr=problems();if(!pr.length)return false;msg('⚠ Fix before saving: '+esc(pr[0])+(pr.length>1?' (+'+(pr.length-1)+' more - see 🧩 Steps)':''),'bad');if(VIEW=='steps')drawSteps();return true}
 async function save(){if(!cur){msg('Pick a file first, or ➕ New','bad');return}
- const v=check(false); if(!v)return; const text=getT();
+ const v=check(false); if(!v)return; if(blockers())return; const text=getT();
  if(isLib(cur)){const d=await post('/ui/library/file',{name:libName(cur),text:text});
   if(d.error){msg('✖ '+esc(d.error),'bad');return}
   saved=text;extra=extra.filter(f=>f!=cur);await libList();msg('✔ Saved in the library: '+esc(libName(cur)),'ok');return}
@@ -1228,7 +1269,7 @@ function newGo(){const n=cleanName($('nname').value);if(!n){$('nname').focus();r
  const f=where=='pc'?'projects/'+n+'.json':'lib:'+n+'.json';
  if(allFiles().includes(f)&&!confirm(baseName(f)+' already exists. Replace what is in the editor with a new one?'))return;
  const text=$('ncopy').checked&&cur?getT():TEMPLATE; closeDlg();
- if(!extra.includes(f))extra.push(f); setCur(f); saved=''; setT(text);
+ if(!extra.includes(f))extra.push(f); setCur(f); saved=''; setT(text); afterLoad();
  msg('➕ New: <b>'+esc(baseName(f))+'</b> - edit it, then 💾 Save')}
 async function openLocal(inp){const files=[...inp.files];inp.value='';if(!files.length)return;
  if(files.length>1||!cur){ // many files → straight into the library
@@ -1256,7 +1297,7 @@ function dlg(h){$('dlg').innerHTML=h;$('dlgbg').style.display='flex'}
 function closeDlg(){$('dlgbg').style.display='none'}
 $('dlgbg').addEventListener('click',e=>{if(e.target.id=='dlgbg')closeDlg()});
 async function sendDlg(){if(!cur){msg('Pick or create a file first','bad');return}
- const v=check(false);if(!v)return;
+ const v=check(false);if(!v)return;if(blockers())return;
  const pcs=await jget('/ui/pcs');const isSet=!Array.isArray(v.seqs)&&('seqs' in v||'gvars' in v||'remote' in v||cur.endsWith('keypresser_settings.json'));
  const def=cur.startsWith('projects/')?cur.slice(9,-5):baseName(cur).replace(/\.json$/,'').replace(/^.* - /,'');
  dlg(`<h3 style="margin-top:0">📤 Send to PCs</h3>
@@ -1293,8 +1334,233 @@ async function sendGo(){const as=(document.querySelector('input[name=as]:checked
 async function tick(){if(!NAME)return;try{S=Object.assign(S,await jget(B+'/state?quick=1'))}catch(e){return}
  const st=S.online?S.state:'offline';$('badge').innerHTML=`<span class="dot ${st}"></span>${esc(st)}`;
  $('ver').textContent=S.version?'KeyPresser '+S.version:'';fillSel()}
+// ================================================== 🧩 Steps view
+let VIEW='json', P=null, SQ=0, OPEN={}, syncT=null;
+const ACTS=["Continue","Go to step","Next loop","Stop","Next sequence","Go to sequence","Run sequence & return","Open project"];
+const IFOPS=["=","≠",">","<","≥","≤","contains"];
+const TYPES=[['click','🖱 Click'],['key','⌨ Key'],['link','🔗 Link'],['wait','⏱ Wait'],['read','🔍 Read'],['find','🎯 Find & click'],
+ ['count','🔢 Count'],['paste','📋 Paste'],['group','🗂 Group'],['set','🧮 Set var'],['if','🔀 If var'],['ai','🤖 AI reply']];
+function DEF(t){return JSON.parse(JSON.stringify(({
+ click:{x:0,y:0,button:'Left',times:1,tmin:0.5,tmax:1,amin:0,amax:2},
+ key:{key:'Right Arrow (next)',times:1,tmin:0.5,tmax:1,amin:0,amax:2},
+ link:{url:'https://mail.google.com/mail/u/0/#inbox',browser:'',profile_dir:'',profile_name:'',maximize:true,new_window:false,private:false,amin:3,amax:5},
+ wait:{amin:2,amax:2},
+ read:{x:600,y:400,aw:300,ah:60,method:'auto',mmode:'contains',pattern:'',op:'>',num:0,allw:false,save_as:'',timeout:0,on_yes:'Continue',on_no:'Stop',amin:0,amax:1},
+ find:{keyword:'',fmode:'contains',whole:true,x:600,y:400,aw:600,ah:400,method:'auto',which:'first',n:1,nx:0,ny:0,near:'',button:'Left',dx:0,dy:0,timeout:0,on_yes:'Continue',on_no:'Stop',amin:0,amax:1},
+ count:{by:'count',keyword:'',fmode:'contains',whole:true,x:600,y:400,aw:600,ah:400,method:'auto',save_as:'count',use:'save',use_step:1,use_seq:'',use_n:'',op:'any',num:0,timeout:0,on_yes:'Continue',on_no:'Stop',amin:0,amax:1},
+ paste:{click_first:false,cx:0,cy:0,source:'fixed',text:'',x:600,y:400,aw:300,ah:60,method:'auto',pmode:'contains',pairs:[{find:'',paste:''}],nomatch:'default',default:'',enter:false,how:'paste',amin:0,amax:1},
+ group:{steps:[],times:1,tmin:0.5,tmax:1,amin:0,amax:1},
+ set:{var:'',op_set:'+',value:'1',keep:false,amin:0,amax:0},
+ if:{var:'',op:'=',value:'',on_yes:'Continue',on_no:'Continue',amin:0,amax:0},
+ ai:{ai_src:'box',ai_text:'{read}',prompt:'',min_words:10,save_as:'reply',x:600,y:400,aw:600,ah:300,on_yes:'Continue',on_no:'Stop',amin:0,amax:1}
+})[t]||{}))}
+// ---- gmail link helpers (same rules as the app)
+const GF={'Spam':'in:spam','Inbox':'in:inbox','All mail':'','Everywhere':'in:anywhere','Sent':'in:sent','Trash':'in:trash'};
+const GC={'Any tab':'','Primary':'category:primary','Promotions':'category:promotions','Social':'category:social','Updates':'category:updates','Forums':'category:forums'};
+const GL={'Unread':'is:unread','Read':'is:read','Starred':'is:starred','Important':'is:important','Has attachment':'has:attachment'};
+function gParse(url){const r={acc:'0',folder:'Spam',cat:'Any tab',flags:[],words:'',any:true,sender:false,days:0};
+  if(!/mail\.google\.com/.test(url||''))return r;let m=url.match(/\/mail\/u\/(\d+|\{\w+\})/);if(m)r.acc=m[1];
+  m=url.match(/authuser=([^&#]+)/);if(m)r.acc=decodeURIComponent(m[1]);r.folder='All mail';
+  m=url.match(/#search\/(.*)$/);let q=m?decodeURIComponent(m[1].replace(/\+/g,' ')):'';
+  const take=(map,key,multi)=>{for(const [n,op] of Object.entries(map)){if(op&&new RegExp('(^|\\s)'+op.replace(/[:]/g,'\\:')+'(?=\\s|$)').test(q)){if(multi)r[key].push(n);else r[key]=n;q=q.replace(op,' ')}}};
+  take(GF,'folder');take(GC,'cat');take(GL,'flags',true);
+  m=q.match(/newer_than:(\d+)d/);if(m){r.days=+m[1];q=q.replace(m[0],' ')}q=q.trim();
+  if(q.startsWith('from:')){r.sender=true;q=q.slice(5)}
+  if(/^\{.*\}$/.test(q))q=q.slice(1,-1);else if(q.split(/\s+/).length>1)r.any=false;
+  r.words=(q.match(/"[^"]+"|\S+/g)||[]).map(w=>w.replace(/"/g,'')).join('\n');return r}
+function gQuery(g){const ws=g.words.split(/[\n,;]+/).map(w=>w.trim()).filter(Boolean).map(w=>w.includes(' ')?`"${w}"`:w);
+  const p=[];if(GF[g.folder])p.push(GF[g.folder]);if(GC[g.cat])p.push(GC[g.cat]);for(const f of g.flags)p.push(GL[f]);
+  if(ws.length){if(g.sender)p.push('from:'+(ws.length>1?'{'+ws.join(' ')+'}':ws[0]));else if(ws.length>1&&g.any)p.push('{'+ws.join(' ')+'}');else p.push(...ws)}
+  if(+g.days)p.push('newer_than:'+(+g.days)+'d');return p.join(' ')}
+function gUrl(g){const q=gQuery(g);const h=q?'#search/'+encodeURIComponent(q).replace(/%20/g,'+'):'#inbox';const a=String(g.acc||'0').trim();
+  if(/^\{\w+\}$/.test(a))return `https://mail.google.com/mail/u/${a}/${h}`;
+  if(a.includes('@'))return 'https://mail.google.com/mail/u/?authuser='+encodeURIComponent(a).replace('%40','@')+h;
+  return `https://mail.google.com/mail/u/${parseInt(a)||0}/${h}`}
+// ---- readable text of a step (like the app)
+const fmt=v=>{const n=+v;return isNaN(n)?String(v):String(Math.round(n*100)/100)};
+function actT(st,ok){const s=ok?'yes':'no',a=st['on_'+s]||(ok?'Continue':'Stop'),sp=st[s+'_set'];
+ let t={'Go to step':'go to step '+(st[s+'_step']||1),'Go to sequence':'go to “'+(st[s+'_seq']||'?')+'”',
+  'Run sequence & return':'run “'+(st[s+'_seq']||'?')+'” & come back','Open project':'open project “'+(st[s+'_project']||'?')+'”'}[a]||a.toLowerCase();
+ if(sp&&sp.var)t=setT2(sp)+', then '+t;return t}
+function setT2(sp){const o=sp.op||'=',v=sp.value;return o=='+'?(String(v)=='1'?sp.var+'++':sp.var+' + '+v):o=='-'?(String(v)=='1'?sp.var+'--':sp.var+' - '+v):sp.var+' = '+v}
+function desc(st){const t=st.type,br=()=>' → ✔ '+actT(st,true)+' / ✖ '+actT(st,false);let d;
+ if(t=='click')d=`🖱 ${st.button||'Left'} click (${st.x}, ${st.y})`;
+ else if(t=='key')d='⌨ '+(st.key||'');
+ else if(t=='link'){d='🔗 '+(st.url||'');if(/mail\.google\.com/.test(st.url||'')){const g=gParse(st.url);d='✉ Gmail u/'+g.acc+' · '+(gQuery(g)||'inbox')}
+   if(st.browser)d+='  ('+st.browser+(st.profile_name?' · '+st.profile_name:'')+')'}
+ else if(t=='wait')return '⏱ Wait '+fmt(st.amin||0)+(+st.amax!=+st.amin?'–'+fmt(st.amax):'')+' s';
+ else if(t=='read')return `🔍 Read ${st.mmode||'contains'} `+(st.mmode=='number'?(st.op||'=')+' '+fmt(st.num||0):'“'+(st.pattern||'')+'”')+br()+(st.save_as?' · 📥 '+st.save_as:'');
+ else if(t=='find'){const ch=+(st.chance==null?100:st.chance);let w=st.which||'first';if(w=='number')w='#'+(st.n||1);if(w=='next to word')w='next to “'+(st.near||'')+'”';
+   return '🎯 Find & click'+(ch<100?' (🎲 '+fmt(ch)+'%)':'')+`: ${st.fmode||'contains'} “${st.keyword||''}” · ${w}`+br()}
+ else if(t=='count'){const nm=st.save_as||'count';return `🔢 ${nm} = `+(st.by=='read'?'read number':'count “'+(st.keyword||'')+'”')+
+   ({step:` · run step ${st.use_step||1} × ${st.use_n||nm}`,seq:` · run “${st.use_seq||'?'}” × ${st.use_n||nm}`}[st.use]||'')+
+   ((st.op||'any')=='any'?'':` · if ${nm} ${st.op} ${fmt(st.num||0)}`)+br()}
+ else if(t=='paste'){d=st.source=='ocr'?`📋 Paste by reading: ${(st.pairs||[]).length} pair(s)`:'📋 Paste “'+String(st.text||'').replace(/\n/g,' ⏎ ').slice(0,50)+'”';if(st.enter)d+=' + Enter';return d}
+ else if(t=='group'){const n=(st.steps||[]).length;d=`🗂 Group (${n} sub-step${n==1?'':'s'})`;if(st.foreach)d+=' · 🔁 for each '+st.foreach;if(st.accounts&&st.accounts.length)d+=' · 👥 '+st.accounts.length+' accounts'}
+ else if(t=='set'){const o=st.op_set||'=';d='🧮 '+(o=='formula'?st.var+' = '+st.value:setT2({var:st.var,op:o,value:st.value}));if(st.keep)d+=' (kept)';return d}
+ else if(t=='if')return `🔀 If ${st.var||'?'} ${st.op||'='} ${st.value||''}`+br();
+ else if(t=='ai')return '🤖 AI reply from '+({whole:'whole screen',text:st.ai_text||''}[st.ai_src]||'screen box')+` → {${st.save_as||'reply'}} (≥${st.min_words||10} words)`+br();
+ else return '❓ '+t;
+ const n=st.times_expr||st.times||1;if(['click','key','group'].includes(t)&&(st.times_expr||n>1))d+=` × ${n}`;return d}
+// ---- switch views / sync with the JSON
+function isProject(v){return v&&typeof v=='object'&&Array.isArray(v.seqs)}
+function view(v,keep){
+ if(v=='steps'){let o=null;try{o=JSON.parse(getT())}catch(e){check(true);return}
+  if(!isProject(o)){if(VIEW!='json')view('json',1);msg('🧩 Steps works for project files (they have “seqs”). This file is '+(cur=='keypresser_settings.json'?'the settings - use 📝 JSON':'not a project')+'.','bad');VIEW='json';return}
+  P=o;if(SQ>=P.seqs.length)SQ=0}
+ VIEW=v;$('wrap').style.display=v=='json'?'':'none';$('stepsview').style.display=v=='steps'?'':'none';
+ $('vjson').classList.toggle('on',v=='json');$('vsteps').classList.toggle('on',v=='steps');
+ if(v=='json'&&cm)setTimeout(()=>cm.refresh(),0);if(v=='steps')drawSteps();if(!keep)localStorage.kpView=v}
+function sync(now){clearTimeout(syncT);const go=()=>{const t=JSON.stringify(P,null,1);if(cm){const sc=cm.getScrollInfo();cm.setValue(t);cm.scrollTo(sc.left,sc.top)}else $('plain').value=t;dirty()};
+ if(now)go();else syncT=setTimeout(go,250)}
+function afterLoad(){OPEN={};SQ=0;let o=null;try{o=JSON.parse(getT())}catch(e){}
+ if(localStorage.kpView=='steps'&&isProject(o))view('steps',1);else if(VIEW=='steps')view('json',1)}
+// ---- model helpers (path = [i, j, ...] inside the open sequence)
+function listAt(path){let L=P.seqs[SQ].steps;for(const i of path)L=L[i].steps=L[i].steps||[];return L}
+function stepAt(path){return listAt(path.slice(0,-1))[path[path.length-1]]}
+const pk=p=>p.join('.');
+function V(path,key,val,redraw){const st=stepAt(path);if(val===undefined||val===null||(val===''&&key!='text'&&key!='keyword'&&key!='pattern'))delete st[key];else st[key]=val;sync();if(redraw)drawSteps()}
+function VN(path,key,val){const n=parseFloat(val);V(path,key,isNaN(n)?0:n)}
+function mv(path,d){const L=listAt(path.slice(0,-1)),i=path[path.length-1],j=i+d;if(j<0||j>=L.length)return;[L[i],L[j]]=[L[j],L[i]];
+ const o=OPEN[pk(path)];delete OPEN[pk(path)];const np=path.slice(0,-1).concat([j]);if(o)OPEN[pk(np)]=1;sync(true);drawSteps()}
+function dup(path){const L=listAt(path.slice(0,-1)),i=path[path.length-1];L.splice(i+1,0,JSON.parse(JSON.stringify(L[i])));OPEN={};sync(true);drawSteps()}
+function del(path){const st=stepAt(path);if(!confirm('Delete step '+path.map(x=>x+1).join('.')+(st.name?' “'+st.name+'”':'')+'?'))return;
+ listAt(path.slice(0,-1)).splice(path[path.length-1],1);OPEN={};sync(true);drawSteps()}
+function addStep(path){const t=$('nt_'+pk(path)).value;const L=listAt(path);L.push(Object.assign({type:t,name:''},DEF(t)));
+ OPEN={};OPEN[pk(path.concat([L.length-1]))]=1;sync(true);drawSteps()}
+function tgl(path){const k=pk(path);if(OPEN[k])delete OPEN[k];else OPEN[k]=1;drawSteps()}
+function seqV(key,val,redraw){const q=P.seqs[SQ];if(val===''||val==null)delete q[key];else q[key]=val;sync();if(redraw)drawSteps()}
+function seqAdd(){P.seqs.push({name:'Sequence '+(P.seqs.length+1),loops:'0',steps:[]});SQ=P.seqs.length-1;OPEN={};sync(true);drawSteps()}
+function seqDel(){if(P.seqs.length<2){alert('A project needs at least one sequence');return}
+ if(!confirm('Delete the sequence “'+P.seqs[SQ].name+'” and all its steps?'))return;P.seqs.splice(SQ,1);SQ=0;P.cur=0;OPEN={};sync(true);drawSteps()}
+function pvarV(oldk,k,v){P.pvars=P.pvars||{};const o={};for(const [a,b] of Object.entries(P.pvars)){if(a==oldk){if(k)o[k]=v}else o[a]=b}if(oldk==null&&k)o[k]=v;P.pvars=o;sync()}
+// ---- form pieces
+const A=s=>esc(s==null?'':String(s));
+const pj=p=>JSON.stringify(p);
+function fT(path,key,label,ph,wide){const st=stepAt(path);return `<label class=sf><span>${label}</span><input class="${wide?'w':''}" value="${A(st[key])}" placeholder="${A(ph||'')}" oninput='V(${pj(path)},"${key}",this.value)'></label>`}
+function fA(path,key,label,ph){const st=stepAt(path);return `<label class="sf full"><span>${label}</span><textarea rows=3 placeholder="${A(ph||'')}" oninput='V(${pj(path)},"${key}",this.value)'>${A(st[key])}</textarea></label>`}
+function fN(path,key,label,w){const st=stepAt(path);return `<label class=sf><span>${label}</span><input type=number step=any style="width:${w||90}px" value="${A(st[key]==null?'':st[key])}" oninput='VN(${pj(path)},"${key}",this.value)'></label>`}
+function fS(path,key,label,opts,def){const st=stepAt(path);const cv=st[key]==null?(def||''):String(st[key]);
+ const os=opts.map(o=>Array.isArray(o)?o:[o,o]);if(!os.some(o=>String(o[0])==cv))os.push([cv,cv]);
+ return `<label class=sf><span>${label}</span><select onchange='V(${pj(path)},"${key}",this.value,true)'>${os.map(([v,t])=>`<option value="${A(v)}" ${String(v)==cv?'selected':''}>${A(t)}</option>`).join('')}</select></label>`}
+function fC(path,key,label){const st=stepAt(path);return `<label class="sf ck"><input type=checkbox ${st[key]?'checked':''} onchange='V(${pj(path)},"${key}",this.checked,true)'> ${label}</label>`}
+function row(...x){return `<div class=srow>${x.join('')}</div>`}
+function sec(t,body){return `<div class=ssec><b>${t}</b>${body}</div>`}
+function seqNames(){return P.seqs.map(q=>q.name)}
+function branch(path){const st=stepAt(path);const t=st.type;let h='';
+ for(const [s,title] of [['yes',t=='find'?'✔ If found':t=='ai'?'✔ If the AI replied':'✔ If yes'],['no',t=='find'?'✖ If not found':t=='ai'?'✖ If it failed':'✖ If not']]){
+  const a=st['on_'+s]||(s=='yes'?'Continue':'Stop');let ex='';
+  if(a=='Go to step')ex=fN(path,s+'_step','Step number',80);
+  if(a=='Go to sequence'||a=='Run sequence & return')ex=fS(path,s+'_seq','Sequence',seqNames());
+  if(a=='Open project')ex=fT(path,s+'_project','Project name');
+  const sp=st[s+'_set']||{};
+  h+=`<div class="br ${s}"><b>${title}</b>${row(fS(path,'on_'+s,'Then',ACTS,s=='yes'?'Continue':'Stop'),ex)}
+   ${row(`<label class=sf><span>🧮 and change variable</span><input style="width:110px" value="${A(sp.var)}" placeholder="(none)" oninput='brV(${pj(path)},"${s}","var",this.value)'></label>`,
+   `<label class=sf><span>how</span><select onchange='brV(${pj(path)},"${s}","op",this.value)'>${[['+','➕ add'],['-','➖ subtract'],['=','= set to'],['formula','🧮 formula']].map(([v,tt])=>`<option value="${v}" ${(sp.op||'+')==v?'selected':''}>${tt}</option>`).join('')}</select></label>`,
+   `<label class=sf><span>value</span><input style="width:90px" value="${A(sp.value==null?'1':sp.value)}" oninput='brV(${pj(path)},"${s}","value",this.value)'></label>`)}</div>`}
+ return sec('➡ What happens next',h)}
+function brV(path,side,k,v){const st=stepAt(path);const sp=st[side+'_set']=st[side+'_set']||{op:'+',value:'1'};sp[k]=v;if(!sp.var)delete st[side+'_set'];sync()}
+function gmailUI(path){const st=stepAt(path);const g=gParse(st.url||'');const id='g_'+pk(path).replace(/\./g,'_');
+ const flags=Object.keys(GL).map(f=>`<label class="sf ck"><input type=checkbox data-gf="${f}" ${g.flags.includes(f)?'checked':''} onchange="gUpd('${id}',${A(pj(path))})"> ${f}</label>`).join('');
+ return `<div class=gm id="${id}"><b>✉ Gmail search</b> <span class=muted>(changes the link above)</span>
+  ${row(`<label class=sf><span>Account</span><input data-g=acc style="width:110px" value="${A(g.acc)}" placeholder="0, 1, {user} or email" oninput="gUpd('${id}',${A(pj(path))})"></label>`,
+   `<label class=sf><span>Folder</span><select data-g=folder onchange="gUpd('${id}',${A(pj(path))})">${Object.keys(GF).map(o=>`<option ${o==g.folder?'selected':''}>${o}</option>`).join('')}</select></label>`,
+   `<label class=sf><span>Tab</span><select data-g=cat onchange="gUpd('${id}',${A(pj(path))})">${Object.keys(GC).map(o=>`<option ${o==g.cat?'selected':''}>${o}</option>`).join('')}</select></label>`,
+   `<label class=sf><span>Last … days (0 = any)</span><input data-g=days type=number style="width:80px" value="${g.days}" oninput="gUpd('${id}',${A(pj(path))})"></label>`)}
+  <div class=srow>${flags}</div>
+  <label class="sf full"><span>Words / domains - one per line</span><textarea data-g=words rows=4 oninput="gUpd('${id}',${A(pj(path))})">${A(g.words)}</textarea></label>
+  ${row(`<label class=sf><span>Find mail with</span><select data-g=any onchange="gUpd('${id}',${A(pj(path))})"><option value=1 ${g.any?'selected':''}>Any of them (OR)</option><option value=0 ${g.any?'':'selected'}>All of them (AND)</option></select></label>`,
+   `<label class=sf><span>Search in</span><select data-g=sender onchange="gUpd('${id}',${A(pj(path))})"><option value=0 ${g.sender?'':'selected'}>Anywhere in the mail</option><option value=1 ${g.sender?'selected':''}>Sender only</option></select></label>`)}
+  <div class="gq mono" data-gq>${A(gQuery(g)||'(inbox)')}</div></div>`}
+function gUpd(id,path){const el=document.getElementById(id);const q=s=>el.querySelector(s);
+ const g={acc:q('[data-g=acc]').value||'0',folder:q('[data-g=folder]').value,cat:q('[data-g=cat]').value,days:+q('[data-g=days]').value||0,
+  words:q('[data-g=words]').value,any:q('[data-g=any]').value=='1',sender:q('[data-g=sender]').value=='1',
+  flags:[...el.querySelectorAll('[data-gf]')].filter(c=>c.checked).map(c=>c.dataset.gf)};
+ const u=gUrl(g);stepAt(path).url=u;q('[data-gq]').textContent=gQuery(g)||'(inbox)';
+ const ui=document.getElementById('url_'+pk(path).replace(/\./g,'_'));if(ui)ui.value=u;
+ const d=document.getElementById('d_'+pk(path).replace(/\./g,'_'));if(d)d.textContent=desc(stepAt(path));sync()}
+function form(path){const st=stepAt(path),t=st.type;let h='';
+ h+=row(fT(path,'name','Name','(optional)'),fN(path,'amin','Wait after (sec) from',70),fN(path,'amax','to',70),
+  `<label class="sf ck"><input type=checkbox ${st.run=='once'?'checked':''} onchange='V(${pj(path)},"run",this.checked?"once":undefined,true)'> Only in the first loop</label>`);
+ if(t=='click')h+=sec('🖱 Click',row(fN(path,'x','X'),fN(path,'y','Y'),fS(path,'button','Button',['Left','Right','Double'],'Left'),fT(path,'times_expr','Times (number or formula)',String(st.times||1)),fN(path,'tmin','gap from',60),fN(path,'tmax','to',60)));
+ if(t=='key')h+=sec('⌨ Key',row(fT(path,'key','Key or combo','j · shift+j · ctrl+enter · F5 · Right Arrow (next)',1),fT(path,'times_expr','Times',String(st.times||1)),fN(path,'tmin','gap from',60),fN(path,'tmax','to',60)));
+ if(t=='link'){h+=sec('🔗 Link',`<label class="sf full"><span>Link</span><textarea id="url_${pk(path).replace(/\./g,'_')}" rows=2 oninput='V(${pj(path)},"url",this.value)' onchange='drawSteps()'>${A(st.url)}</textarea></label>`
+   +(/mail\.google\.com/.test(st.url||'')?gmailUI(path):`<button onclick='V(${pj(path)},"url","https://mail.google.com/mail/u/0/#search/in%3Aspam",true)'>✉ Make it a Gmail search</button>`)
+   +row(fS(path,'browser','Browser',[['','Default browser'],'Chrome','Edge','{browser}']),fT(path,'profile_name','Profile name','Work'),fT(path,'profile_dir','Profile folder','Profile 2 or {profile}'),fC(path,'maximize','Maximized'),fC(path,'new_window','New window'),fC(path,'private','Incognito')))}
+ if(t=='read'){h+=sec('🔍 Read',row(fS(path,'mmode','It matches if',[['contains','Contains'],['equals','Equals'],['regex','Regex'],['number','Number']],'contains'),
+   st.mmode=='number'?fS(path,'op','The number is',['>','<','=','≥','≤'],'>')+fN(path,'num','Number'):fT(path,'pattern','Word or phrase (a | b | c = any)','',1),
+   st.mmode!='number'&&st.mmode!='regex'?fC(path,'allw','All of the words (not any)'):'',fT(path,'save_as','Save the number as','n'),fN(path,'timeout','Keep trying (sec)',70))
+   +row(fN(path,'x','Box X'),fN(path,'y','Y'),fN(path,'aw','Width'),fN(path,'ah','Height'),fS(path,'method','Read with',[['auto','Auto'],['uia','Text (UIA)'],['ocr','OCR']],'auto')))+branch(path)}
+ if(t=='find'){h+=sec('🎯 Find this word / button',row(fT(path,'keyword','Word(s) - a | b | c = any of them','Accept | OK | Yes',1),fS(path,'fmode','Match',[['contains','Contains'],['equals','Equals'],['regex','Regex']],'contains'))
+   +row(fN(path,'chance','🎲 Click chance %',70),fS(path,'which','If more than one',[['first','First'],['last','Last'],['number','Number'],['nearest','Nearest to spot'],['next to word','Next to word'],['random','Random (new each time)']],'first'),
+    st.which=='number'?fN(path,'n','Which number',60):'',st.which=='next to word'?fT(path,'near','Next to the word'):'',fS(path,'button','Click',['Left','Right','Double'],'Left'),fN(path,'dx','Move X',60),fN(path,'dy','Move Y',60),fN(path,'timeout','Keep trying (sec)',70))
+   +row(fC(path,'whole','Search the whole screen'),st.whole?'':fN(path,'x','Box X')+fN(path,'y','Y')+fN(path,'aw','Width')+fN(path,'ah','Height'),fS(path,'method','Read with',[['auto','Auto'],['uia','Text (UIA)'],['ocr','OCR']],'auto')))+branch(path)}
+ if(t=='count'){h+=sec('🔢 Count',row(fS(path,'by','Get the number by',[['count','Counting a word'],['read','Reading the number']],'count'),
+   st.by!='read'?fT(path,'keyword','Word to count (a | b = both)','',1)+fS(path,'fmode','Match',[['contains','Contains'],['equals','Equals'],['regex','Regex']],'contains'):'',fT(path,'save_as','Save it as','count'))
+   +row(fS(path,'use','Use it',[['save','Just save it'],['step','Run a step N times'],['seq','Run a sequence N times']],'save'),st.use=='step'?fN(path,'use_step','Step',60):'',st.use=='seq'?fS(path,'use_seq','Sequence',seqNames()):'',
+    st.use&&st.use!='save'?fT(path,'use_n','N =','count  or  round(count*40/100)',1):'',fS(path,'op','Check',['any','=','>','<','≥','≤'],'any'),(st.op&&st.op!='any')?fN(path,'num','Number'):'')
+   +row(fC(path,'whole','Whole screen'),st.whole?'':fN(path,'x','Box X')+fN(path,'y','Y')+fN(path,'aw','Width')+fN(path,'ah','Height'),fN(path,'timeout','Keep trying (sec)',70)))+branch(path)}
+ if(t=='paste'){let src='';if(st.source=='ocr'){src=row(fS(path,'pmode','Match',[['contains','Contains'],['equals','Equals'],['regex','Regex']],'contains'),fS(path,'nomatch','No match',[['default','Paste default'],['skip','Skip'],['stop','Stop']],'default'),fT(path,'default','Default text'))
+   +(st.pairs||[]).map((p,k)=>`<div class=srow><input value="${A(p.find)}" placeholder="if the screen has" oninput='pairV(${pj(path)},${k},"find",this.value)'> → <input value="${A(p.paste)}" placeholder="paste this" oninput='pairV(${pj(path)},${k},"paste",this.value)'><button onclick='pairDel(${pj(path)},${k})'>✖</button></div>`).join('')
+   +`<button onclick='pairAdd(${pj(path)})'>＋ Add pair</button>`}else src=fA(path,'text','Text to paste','{reply} {user} {read} work here');
+  h+=sec('📋 Paste',row(fS(path,'source','What',[['fixed','Fixed text'],['ocr','Pick by reading the screen']],'fixed'),fS(path,'how','How',[['paste','Paste'],['type','Type letters']],'paste'),fC(path,'enter','Press Enter after'),fC(path,'click_first','Click a spot first'),st.click_first?fN(path,'cx','X')+fN(path,'cy','Y'):'')+src)}
+ if(t=='group')h+=sec('🗂 Group',row(fT(path,'times_expr','Times (number or formula)',String(st.times||1)),fN(path,'tmin','gap from',60),fN(path,'tmax','to',60),fT(path,'foreach','🔁 Repeat for each value of variable','(off) e.g. user'))
+   +((st.accounts||[]).length?`<div class=muted>👥 Runs for each of ${st.accounts.length} accounts (change the list in the app)</div>`:''));
+ if(t=='set')h+=sec('🧮 Set a variable',row(fT(path,'var','Variable','user'),fS(path,'op_set','How',[['=','= Set to'],['+','➕ Add'],['-','➖ Subtract'],['formula','🧮 Formula']],'+'),fT(path,'value','Value','1'),fC(path,'keep','Keep it (save for next time)')));
+ if(t=='if')h+=sec('🔀 If a variable',row(fT(path,'var','Variable','user'),fS(path,'op','is',IFOPS,'='),fT(path,'value','Value','10'),))+branch(path);
+ if(t=='ai'){h+=sec('🤖 AI reply',row(fS(path,'ai_src','Read from',[['box','Screen box'],['whole','Whole screen'],['text','Text / variable']],'box'),st.ai_src=='text'?fT(path,'ai_text','Text','{read}',1):'',fN(path,'min_words','At least words',70),fT(path,'save_as','Save the reply as','reply'),fT(path,'model','Model','(default)'))
+   +(st.ai_src=='box'?row(fN(path,'x','Box X'),fN(path,'y','Y'),fN(path,'aw','Width'),fN(path,'ah','Height')):'')+fA(path,'prompt','Instructions for the AI (empty = the default one)'))+branch(path)}
+ h+=`<details class=raw><summary>{ } This step as JSON (any field)</summary><textarea rows=6 onchange='rawV(${pj(path)},this)'>${A(JSON.stringify(Object.fromEntries(Object.entries(st).filter(([k])=>k!='steps')),null,1))}</textarea>
+  <div class=muted>Change it and click outside the box. Sub-steps are kept.</div></details>`;
+ return `<div class=sform>${h}</div>`}
+function pairV(path,k,f,v){stepAt(path).pairs[k][f]=v;sync()}
+function pairAdd(path){const s=stepAt(path);(s.pairs=s.pairs||[]).push({find:'',paste:''});sync(true);drawSteps()}
+function pairDel(path,k){stepAt(path).pairs.splice(k,1);sync(true);drawSteps()}
+function rawV(path,ta){let o;try{o=JSON.parse(ta.value)}catch(e){alert('Not valid JSON: '+e.message);return}
+ if(!o||typeof o!='object'||!o.type){alert('It must be { "type": … }');return}
+ const L=listAt(path.slice(0,-1)),i=path[path.length-1];if(L[i].steps&&!o.steps)o.steps=L[i].steps;L[i]=o;sync(true);drawSteps()}
+// ---- problems that would stop the step on the PC
+function problems(){const out=[];if(!isProject(P))return out;
+ P.seqs.forEach((q,si)=>{const walk=(L,pre)=>L.forEach((st,i)=>{const n=pre+(i+1),t=st.type,w=s=>out.push(`“${q.name}” step ${n}: ${s}`);
+  if(!TYPES.some(x=>x[0]==t))w('unknown type “'+t+'”');
+  if(t=='find'&&!String(st.keyword||'').trim())w('type the word to find');
+  if(t=='count'&&st.by!='read'&&!String(st.keyword||'').trim())w('type the word to count');
+  if(['count','ai'].includes(t)&&!/^[A-Za-z_]\w*$/.test(st.save_as||''))w('“save as” must be one word, like count');
+  if(['set','if'].includes(t)&&!/^[A-Za-z_]\w*$/.test(st.var||''))w('the variable must be one word, like user');
+  if(t=='link'&&!String(st.url||'').trim())w('the link is empty');
+  if(t=='key'&&!String(st.key||'').trim())w('choose a key');
+  if(t=='group'){if(!(st.steps||[]).length)w('the group has no sub-steps');else walk(st.steps,n+'.')}
+  if(['read','find','count','if','ai'].includes(t))for(const s of ['yes','no'])if(st['on_'+s]=='Open project'&&!st[s+'_project'])w('choose the project to open')});
+  walk(q.steps||[],'')});return out}
+// ---- draw
+function card(st,path){const k=pk(path),open=!!OPEN[k],num=path.map(x=>x+1).join('.');
+ const w=(st.type!='wait'&&(+st.amin||+st.amax))?`<span class=badge>then ${fmt(st.amin||0)}${+st.amax!=+st.amin?'–'+fmt(st.amax):''} s</span>`:'';
+ let h=`<div class="scard ${open?'open':''} ${st.type}"><div class=shead onclick='tgl(${pj(path)})'><span class=snum>${num}</span>
+  <span class=sbody>${st.name?`<b>${A(st.name)}</b><br>`:''}<span id="d_${k.replace(/\./g,'_')}">${A(desc(st))}</span> ${w}${st.run=='once'?'<span class="badge once">only first loop</span>':''}</span>
+  <span class=sbtn onclick="event.stopPropagation()"><button title="Edit" onclick='tgl(${pj(path)})'>✏</button><button title="Up" onclick='mv(${pj(path)},-1)'>▲</button><button title="Down" onclick='mv(${pj(path)},1)'>▼</button><button title="Copy" onclick='dup(${pj(path)})'>⧉</button><button title="Delete" onclick='del(${pj(path)})'>🗑</button></span></div>`;
+ if(open)h+=form(path);
+ if(st.type=='group')h+=`<div class=subs>${(st.steps||[]).map((s,i)=>card(s,path.concat([i]))).join('')}${addRow(path)}</div>`;
+ return h+'</div>'}
+function addRow(path){return `<div class=addrow><select id="nt_${pk(path)}">${TYPES.map(([v,t])=>`<option value="${v}">${t}</option>`).join('')}</select><button onclick='addStep(${pj(path)})'>＋ Add ${path.length?'sub-step':'step'}</button></div>`}
+function drawSteps(){if(!P)return;const q=P.seqs[SQ];const pv=P.pvars||{};const pr=problems();
+ const sy=$('stepsview').scrollTop;
+ $('stepsview').innerHTML=`<div class=stabs>${P.seqs.map((s,i)=>`<button class="${i==SQ?'on':''}" onclick="SQ=${i};OPEN={};drawSteps()">📂 ${A(s.name)} <small>${(s.steps||[]).length}</small></button>`).join('')}<button onclick="seqAdd()">＋ Sequence</button></div>
+  <div class=sset>${row(`<label class=sf><span>Sequence name</span><input value="${A(q.name)}" oninput="seqV('name',this.value)" onchange="drawSteps()"></label>`,
+   `<label class=sf><span>Repeat (0 = forever)</span><input type=number style="width:80px" value="${A(q.loops==null?'0':q.loops)}" oninput="seqV('loops',String(this.value||'0'))"></label>`,
+   `<label class=sf><span>When finished</span><select onchange="seqV('then',this.value,true)">${[['','Stop'],['next','Next sequence'],['goto','Go to sequence'],['project','Open project']].map(([v,t])=>`<option value="${v}" ${(q.then||'')==v?'selected':''}>${t}</option>`).join('')}</select></label>`,
+   q.then=='goto'?`<label class=sf><span>Sequence</span><select onchange="seqV('then_seq',this.value)">${seqNames().map(n=>`<option ${n==q.then_seq?'selected':''}>${A(n)}</option>`).join('')}</select></label>`:'',
+   q.then=='project'?`<label class=sf><span>Project</span><input value="${A(q.then_project)}" oninput="seqV('then_project',this.value)"></label>`:'',
+   `<button style="align-self:end" onclick="seqDel()">🗑 Delete sequence</button>`)}
+  <details ${Object.keys(pv).length?'':''}><summary>🏷 Project variables (${Object.keys(pv).length})</summary>
+   ${Object.entries(pv).map(([k,v])=>`<div class=srow><input style="width:120px" value="${A(k)}" onchange="pvarV(${A(JSON.stringify(k))},this.value,this.nextElementSibling.value);drawSteps()"><input style="flex:1" value="${A(v)}" placeholder="0-10  or  a, b, c" oninput="pvarV(${A(JSON.stringify(k))},${A(JSON.stringify(k))},this.value)"><button onclick="pvarV(${A(JSON.stringify(k))},'','');drawSteps()">✖</button></div>`).join('')}
+   <div class=srow><input id=nvk style="width:120px" placeholder="name"><input id=nvv style="flex:1" placeholder="value: 0-10  or  a, b, c"><button onclick="if($('nvk').value){pvarV(null,$('nvk').value.trim(),$('nvv').value);drawSteps()}">＋ Add</button></div></details></div>
+  ${pr.length?`<div class=sprob>⚠ Fix before saving:<br>${pr.map(A).join('<br>')}</div>`:''}
+  <div class=slist>${(q.steps||[]).map((st,i)=>card(st,[i])).join('')||'<div class=muted style="padding:12px">No steps yet.</div>'}${addRow([])}</div>`;
+ $('stepsview').scrollTop=sy}
+
 setupEditor();
 Promise.all([tick(),libList()]).then(()=>{const h=decodeURIComponent(location.hash.slice(1));
+ if(localStorage.kpView=='steps')VIEW='steps';
  if(h&&allFiles().includes(h)){setCur(h);load(true)}else if(!NAME&&!LIB.length)msg('📚 The library is empty - ⬆ Upload .json files (several at once is fine), or ➕ New. On a PC page use 📚 Copy to library.')});
 setInterval(tick,3000);
 </script></body></html>"""

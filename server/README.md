@@ -72,6 +72,13 @@ The ☁ button turns green **☁ ✔** when connected, red **⚡ LIVE** when som
   that PC in a code editor (find / replace, go to line, copy all, format, check
   JSON, download, open a file from your computer). 💾 Save to PC checks the JSON,
   keeps the old file as `.bak`, and restarts KeyPresser if that file is in use.
+- **🧩 Steps** (in 📝 Files and 📚 Library, next to 📝 JSON): see a project like
+  in the app - sequence tabs, numbered steps, groups with sub-steps - and edit
+  each step in a form: Find keywords (a | b | c), Gmail search (account,
+  folder, tab, unread…, words / domains), Read, Count, Key, Paste, Set var,
+  If, AI, waits, what happens next. Move ▲▼, copy, delete, add steps and
+  sequences, project variables. Steps with a missing keyword / variable are
+  shown before you can save.
 - **📚 Library** (home page): JSON files kept on the server. ⬆ Upload several
   at once, ➕ New, edit, then **📤 Send to PCs** - tick one or many PCs and put
   it there as a project (`projects/<name>.json`) or as `keypresser_settings.json`
