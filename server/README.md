@@ -78,6 +78,9 @@ The ☁ button turns green **☁ ✔** when connected, red **⚡ LIVE** when som
   (each PC keeps its own server connection and Gemini key). Offline PCs get it
   when they come online. On a PC's 📝 Files page, **📚 Copy to library** keeps a
   copy of that PC's file, and ➕ New makes a new project right on that PC.
+- **🗑 Delete PC** (on each PC card and PC page): asks for the delete code
+  (default `8989`, change it with `KP_DELETE_CODE=...` in the service file).
+  The PC's token stops working at once.
 - **⬆ Update app:** the PC downloads the newest KeyPresser and restarts.
 - **⬆ Update server** (home page, top right - shows when GitHub has a newer
   server.py): downloads it, checks it, keeps the old one as `data/server.py.bak`

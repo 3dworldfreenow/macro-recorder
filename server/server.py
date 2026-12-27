@@ -499,9 +499,17 @@ def ui_add_pc():
     return jsonify(name=name, token=tok)
 
 
+DELETE_CODE = os.environ.get("KP_DELETE_CODE", "8989")
+
+
 @app.delete("/ui/pc/<name>")
 @login_required
 def ui_del_pc(name):
+    code = str((request.get_json(silent=True) or {}).get("code", ""))
+    if not hmac.compare_digest(code.encode(), DELETE_CODE.encode()):
+        time.sleep(1)                       # slow down guessing
+        return jsonify(ok=False, error="wrong code - the PC is not deleted"), \
+            403
     with LOCK:
         t = pc_by_name(name)
         del PCS[t]
@@ -677,10 +685,21 @@ async function load(){
   <div>${p.online?p.state:'offline'} · ${p.project||''} ${p.sequence?'· '+p.sequence:''}</div>
   <div class=muted>${p.step||''}</div>
   <div class=muted>${p.error?'⚠ '+p.error:''}</div>
-  <div class=muted>${p.age==null?'never connected':'seen '+Math.round(p.age)+' s ago'}</div></div>`}
+  <div class=muted>${p.age==null?'never connected':'seen '+Math.round(p.age)+' s ago'}</div>
+  <button style="float:right;margin-top:-30px;padding:6px 10px;background:#ffe4e6;color:#be123c"
+   onclick="event.stopPropagation();delPc(${JSON.stringify(p.name).replace(/"/g,'&quot;')})" title="Delete this PC">🗑</button></div>`}
  document.getElementById('list').innerHTML=h||'<div class=card>No PCs yet - add one above.</div>';
  document.getElementById('info').textContent=pcs.filter(p=>p.online).length+' online of '+pcs.length;
 }
+async function delPc(name){
+ const code=prompt('Delete the PC "'+name+'"?\\n\\nIts token stops working at once - that PC can not connect any more '+
+  '(you can add it again later with a new token).\\n\\nType the delete code:');
+ if(code==null)return;
+ const r=await fetch('/ui/pc/'+encodeURIComponent(name),{method:'DELETE',
+  headers:{'Content-Type':'application/json'},body:JSON.stringify({code:code})});
+ const d=await r.json().catch(()=>({}));
+ if(d.ok){alert('🗑 '+name+' is deleted');if(location.pathname!='/')location='/';else load()}
+ else alert('✖ '+(d.error||'not deleted'))}
 async function addpc(){
  let n=document.getElementById('newname').value.trim(); if(!n)return;
  let r=await fetch('/ui/pcs',{method:'POST',headers:{'Content-Type':'application/json'},
@@ -796,6 +815,7 @@ transform:translate(-50%,-50%)}
   <button onclick="cmd('next_loop')">🔄 Next loop</button>
   <button onclick="gotoStep()">↩ Go to step…</button>
   <button onclick="if(confirm('Restart KeyPresser on this PC?'))cmd('restart_app')">♻ Restart app</button>
+  <button style="background:#ffe4e6;color:#be123c" onclick="delPc(NAME)">🗑 Delete PC</button>
   <button id=updb onclick="if(confirm('Update KeyPresser on this PC to the newest version? It closes and opens again.'))cmd('update_app')">⬆ Update app</button>
   </div><div style="display:flex;gap:6px;margin-top:8px">
   <select id=proj style="flex:1"></select>
@@ -999,6 +1019,15 @@ document.getElementById('fswrap').addEventListener('wheel',e=>{if(!fsOn||!mouseO
 setInterval(()=>{if(!fsOn)return; const age=S.shot_time?Math.max(0,Date.now()/1000-S.shot_time):null;
  document.getElementById('fsinfo').textContent=(S.online?'':'offline · ')+(live?(streaming?S.fps:fps).toFixed(1)+' pictures/s':'')+(age!=null&&age>3?' · picture '+Math.round(age)+' s old':'');
  const bar=document.getElementById('fsbar');},700);
+async function delPc(name){
+ const code=prompt('Delete the PC "'+name+'"?\\n\\nIts token stops working at once - that PC can not connect any more '+
+  '(you can add it again later with a new token).\\n\\nType the delete code:');
+ if(code==null)return;
+ const r=await fetch('/ui/pc/'+encodeURIComponent(name),{method:'DELETE',
+  headers:{'Content-Type':'application/json'},body:JSON.stringify({code:code})});
+ const d=await r.json().catch(()=>({}));
+ if(d.ok){alert('🗑 '+name+' is deleted');if(location.pathname!='/')location='/';else load()}
+ else alert('✖ '+(d.error||'not deleted'))}
 paint(); tick(); setInterval(tick,1000);
 </script></body></html>"""
 
