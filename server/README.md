@@ -70,6 +70,18 @@ The ☁ button turns green **☁ ✔** when connected, red **⚡ LIVE** when som
   then only the 64×64 squares that changed (packed into one small JPEG) and a
   full picture again every 10 s. Much less internet on screens that mostly
   stay the same. The old modes are still there.
+- **🔗 Guest link** (PC page): a view-only link to the live screen for 10 min,
+  30 min, 1 h, 1 day, 7 days or any minutes. No keyboard, mouse or files. It
+  ends by itself; delete it any time in the same dialog. 🔗N on the home page =
+  active links.
+- **🔐 Signed connections:** KeyPresser 2.0.85+ signs every request with its
+  token (HMAC-SHA256 with time + random nonce + body hash); the token is never
+  sent, copied requests are refused, changed pictures are refused. Home page:
+  tick **Only signed KeyPresser apps can connect** once every PC is updated
+  (old ones show ⚠ old app).
+- **Pictures only while watched:** a PC sends pictures only while a dashboard
+  or guest page is open (they stop 15 s after you close it or switch tabs);
+  otherwise it only says hello every 15 s.
 - **⛶ Full screen:** live picture with ⌨ keyboard and 🖱 mouse (tap, double tap,
   long press = right click, scroll), a key bar for phones, 📱 type box.
 - **📝 Files:** open `keypresser_settings.json` or any `projects/<name>.json` of

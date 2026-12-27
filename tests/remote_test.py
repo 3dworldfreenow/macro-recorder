@@ -103,6 +103,8 @@ s = wait_for(lambda: (lambda x: x if x["online"] else None)(state()), 30,
              "PC-1 comes online")
 check(s["state"] == "stopped", "status: stopped")
 check(str(s["version"]).startswith("2.0"), f"version sent ({s['version']})")
+check(s.get("auth") == "signed",
+      f"🔐 the app signs its requests (no token sent) ({s.get('auth')})")
 started1 = None
 
 print("2) live mode + start")

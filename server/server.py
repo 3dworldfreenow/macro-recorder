@@ -36,7 +36,7 @@ UPDATE_BASE = os.environ.get(
     "keypresser")
 
 HB_SLOW = 15          # seconds between heartbeats normally
-LIVE_SECS = 300       # live mode switches off after 5 min without the page
+LIVE_SECS = 15        # pictures stop 15 s after nobody is watching
 ONLINE_SECS = 45      # no heartbeat for this long = offline
 APP_CMDS = {"start", "stop", "pause", "resume", "restart_project",
             "open_project", "restart_app", "skip_step", "goto_step",
@@ -86,21 +86,130 @@ def add_log(st, text):
     del st["log"][:-200]
 
 
+GUESTS_FILE = os.path.join(DATA, "guests.json")
+GUESTS = {}          # sha256(link token) -> {"pc", "exp", "created", "label"}
+
+
+def load_guests():
+    try:
+        with open(GUESTS_FILE, encoding="utf-8") as f:
+            GUESTS.update(json.load(f))
+    except (OSError, ValueError):
+        pass
+
+
+def save_guests():
+    now = time.time()
+    for k in [k for k, g in GUESTS.items() if g["exp"] < now - 60]:
+        del GUESTS[k]                             # ended links go away
+    tmp = GUESTS_FILE + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(GUESTS, f, indent=1)
+    os.replace(tmp, GUESTS_FILE)
+
+
+def _ghash(tok):
+    import hashlib
+    return hashlib.sha256(("guest:" + tok).encode()).hexdigest()
+
+
 load_pcs()
+load_guests()
 
 
 # ------------------------------------------------------------ PC side API
+SRV_SET_FILE = os.path.join(DATA, "server_settings.json")
+SRV_SET = {"strict": False}
+NONCES = {}          # pc id -> {nonce: time}  (stops replays)
+
+
+def load_srv_set():
+    try:
+        with open(SRV_SET_FILE, encoding="utf-8") as f:
+            SRV_SET.update(json.load(f))
+    except Exception:
+        pass
+
+
+def save_srv_set():
+    tmp = SRV_SET_FILE + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(SRV_SET, f, indent=1)
+    os.replace(tmp, SRV_SET_FILE)
+
+
+def _pid(tok):
+    import hashlib
+    return hashlib.sha256(tok.encode()).hexdigest()[:16]
+
+
+def _check_signed():
+    """🔐 The app signs every request with its token (HMAC-SHA256 over
+    method, path, time, a random nonce and the body). The token itself is
+    never sent. Returns (name, error)."""
+    import hashlib
+    h = request.headers
+    pid, ts, nonce, sig = (h.get("X-KP-Id", ""), h.get("X-KP-Time", ""),
+                           h.get("X-KP-Nonce", ""), h.get("X-KP-Sig", ""))
+    tok = name = None
+    for t, info in PCS.items():
+        if hmac.compare_digest(_pid(t), pid):
+            tok, name = t, info["name"]
+    if not tok:
+        return None, "bad token"
+    try:
+        ts_i = int(ts)
+    except ValueError:
+        return None, "bad time"
+    now = time.time()
+    if abs(now - ts_i) > 300:
+        return None, "clock"
+    path = request.path + ("?" + request.query_string.decode()
+                           if request.query_string else "")
+    msg = "\n".join([request.method.upper(), path, ts, nonce,
+                     hashlib.sha256(request.get_data()).hexdigest()])
+    good = hmac.new(tok.encode(), msg.encode(), hashlib.sha256).hexdigest()
+    if not (len(nonce) >= 8 and hmac.compare_digest(good, sig)):
+        return None, "bad signature"
+    seen = NONCES.setdefault(pid, {})
+    if nonce in seen:
+        return None, "replay"
+    seen[nonce] = now
+    if len(seen) > 2000:
+        for k in [k for k, v in seen.items() if v < now - 600]:
+            del seen[k]
+    return name, None
+
+
+load_srv_set()
+
+
 def pc_auth(fn):
     @wraps(fn)
     def inner(*a, **kw):
-        tok = request.headers.get("Authorization", "")
-        tok = tok[7:] if tok.startswith("Bearer ") else ""
-        name = None
-        for t, info in PCS.items():
-            if tok and hmac.compare_digest(t, tok):
-                name = info["name"]
-        if not name:
-            return jsonify(error="bad token"), 401
+        if request.headers.get("X-KP-Sig"):
+            with LOCK:
+                name, err = _check_signed()
+            if err == "clock":
+                return jsonify(error="clock", time=time.time()), 401
+            if not name:
+                return jsonify(error=err), 401
+            how = "signed"
+        else:
+            if SRV_SET.get("strict"):
+                return jsonify(error="only signed KeyPresser apps can "
+                               "connect - update KeyPresser"), 401
+            tok = request.headers.get("Authorization", "")
+            tok = tok[7:] if tok.startswith("Bearer ") else ""
+            name = None
+            for t, info in PCS.items():
+                if tok and hmac.compare_digest(t, tok):
+                    name = info["name"]
+            if not name:
+                return jsonify(error="bad token"), 401
+            how = "token"
+        with LOCK:
+            pc_state(name)["auth"] = how
         return fn(name, *a, **kw)
     return inner
 
@@ -114,6 +223,7 @@ def _reply(st):
     pics = st["live_until"] > time.time()
     live = pics or st.get("quick_until", 0) > time.time()
     return {"cmds": _take_cmds(st), "live": live, "pics": pics,
+            "time": time.time(),
             "every": 1.5 if live else HB_SLOW,
             "shot_every": st["status"].get("_shot_every", 2) if live else 0}
 
@@ -168,6 +278,13 @@ def api_shot(name):
         fr.append(now)
         del fr[:-120]
         _count_bytes(st, len(img))
+        # a normal picture is also a full picture for 🧩 smart viewers
+        # (guest links work whatever speed you picked)
+        sm = st.setdefault("smart", {"frames": [], "need_key": True,
+                                     "sid": 0})
+        sm["sid"] += 1
+        sm["frames"] = [{"sid": sm["sid"], "kind": "key", "tiles": [],
+                         "tile": 64, "per": 16, "size": "", "data": img}]
         st["cond"].notify_all()                 # wake waiting dashboards
     return jsonify(ok=True)
 
@@ -293,7 +410,10 @@ def summary(name):
                               if t > time.time() - 2]) / 2.0, 1),
             "kbs": round(sum(n for t, n in st.get("bytes", [])
                              if t > time.time() - 3) / 3072.0, 1),
-            "ip": st["ip"]}
+            "ip": st["ip"], "auth": st.get("auth", ""),
+            "shot_cfg": st.get("shot_cfg"),
+            "guests": sum(1 for g in GUESTS.values()
+                          if g["pc"] == name and g["exp"] > time.time())}
 
 
 @app.route("/login", methods=["GET", "POST"])
@@ -610,6 +730,11 @@ def ui_cmd(name):
         cid = st["next_id"]
         st["next_id"] += 1
         st["queue"].append({"id": cid, "cmd": cmd, **args})
+        st["quick_until"] = max(st.get("quick_until", 0),
+                                time.time() + 60)    # answer fast
+        if cmd == "shot" and "every" in args:
+            st["shot_cfg"] = {"every": args.get("every"),
+                              "smart": bool(args.get("smart"))}
         shown = {k: v for k, v in args.items() if k != "text"}
         if cmd not in ("key", "type", "scroll"):     # no log flood
             add_log(st, f"→ {cmd} {json.dumps(shown) if shown else ''}"
@@ -658,10 +783,13 @@ def ui_stream(name):
 @app.get("/ui/pc/<name>/smart")
 @login_required
 def ui_smart(name):
+    pc_by_name(name)
+    return smart_payload(name, int(request.args.get("after", 0) or 0))
+
+
+def smart_payload(name, after):
     """New squares since `after` (or everything from the last full
     picture). Binary: 4 bytes header length, JSON header, the JPEGs."""
-    pc_by_name(name)
-    after = int(request.args.get("after", 0) or 0)
     end = time.time() + 3.0
     with LOCK:
         st = pc_state(name)
@@ -690,6 +818,120 @@ def ui_smart(name):
         f["data"] for f in out)
     return Response(body, mimetype="application/octet-stream",
                     headers={"Cache-Control": "no-store"})
+
+
+# ------------------------------------------------------------ 🔗 guest links
+@app.post("/ui/pc/<name>/guest")
+@login_required
+def ui_guest_new(name):
+    """A view-only link to this PC's live screen that ends by itself."""
+    pc_by_name(name)
+    d = request.get_json(silent=True) or {}
+    try:
+        mins = max(1, min(60 * 24 * 30, int(float(d.get("minutes", 10)))))
+    except (TypeError, ValueError):
+        return jsonify(error="minutes must be a number"), 400
+    tok = secrets.token_urlsafe(24)
+    now = time.time()
+    with LOCK:
+        GUESTS[_ghash(tok)] = {"pc": name, "exp": now + mins * 60,
+                               "created": now,
+                               "label": str(d.get("label", ""))[:60]}
+        save_guests()
+    return jsonify(ok=True, path="/g/" + tok, exp=now + mins * 60)
+
+
+@app.get("/ui/pc/<name>/guests")
+@login_required
+def ui_guests(name):
+    pc_by_name(name)
+    now = time.time()
+    with LOCK:
+        out = [{"id": k[:16], "exp": g["exp"], "created": g["created"],
+                "label": g.get("label", ""), "left": round(g["exp"] - now)}
+               for k, g in GUESTS.items() if g["pc"] == name and
+               g["exp"] > now]
+    out.sort(key=lambda x: x["exp"])
+    return jsonify(out=out, now=now)
+
+
+@app.delete("/ui/guest/<gid>")
+@login_required
+def ui_guest_del(gid):
+    with LOCK:
+        ks = [k for k in GUESTS if k.startswith(gid) and len(gid) >= 16]
+        for k in ks:
+            del GUESTS[k]
+        save_guests()
+    return jsonify(ok=bool(ks))
+
+
+def _guest(tok):
+    g = GUESTS.get(_ghash(tok))
+    if not g or g["exp"] < time.time():
+        return None
+    if not any(i["name"] == g["pc"] for i in PCS.values()):
+        return None                                   # PC was deleted
+    return g
+
+
+def _guest_watch(name):
+    """Someone is watching: keep pictures on, smart mode for guests."""
+    st = pc_state(name)
+    st["live_until"] = time.time() + LIVE_SECS
+    if st.get("shot_cfg") is None:     # nobody picked a speed: smart 10/s
+        cid = st["next_id"]
+        st["next_id"] += 1
+        st["queue"].append({"id": cid, "cmd": "shot", "every": 0.1,
+                            "smart": True})
+        st["shot_cfg"] = {"every": 0.1, "smart": True}
+        add_log(st, "→ guest link: smart live 10/s")
+    st["cond"].notify_all()
+
+
+@app.get("/g/<tok>")
+def guest_page(tok):
+    g = _guest(tok)
+    if not g:
+        return Response(GUEST_GONE, status=410, mimetype="text/html")
+    return render_template_string(GUEST_HTML, name=g["pc"])
+
+
+@app.get("/g/<tok>/info")
+def guest_info(tok):
+    g = _guest(tok)
+    if not g:
+        return jsonify(error="ended"), 410
+    with LOCK:
+        st = pc_state(g["pc"])
+        _guest_watch(g["pc"])
+        online = bool(st["last_seen"]) and \
+            time.time() - st["last_seen"] < ONLINE_SECS
+    r = jsonify(pc=g["pc"], left=round(g["exp"] - time.time()),
+                online=online)
+    r.headers["Cache-Control"] = "no-store"
+    return r
+
+
+@app.get("/g/<tok>/smart")
+def guest_smart(tok):
+    g = _guest(tok)
+    if not g:
+        return jsonify(error="ended"), 410
+    with LOCK:
+        _guest_watch(g["pc"])
+    return smart_payload(g["pc"], int(request.args.get("after", 0) or 0))
+
+
+@app.route("/ui/settings", methods=["GET", "POST"])
+@login_required
+def ui_settings():
+    if request.method == "POST":
+        d = request.get_json(silent=True) or {}
+        if "strict" in d:
+            SRV_SET["strict"] = bool(d["strict"])
+            save_srv_set()
+    return jsonify(SRV_SET)
 
 
 @app.get("/ui/pc/<name>/shot.jpg")
@@ -759,7 +1001,9 @@ content="width=device-width,initial-scale=1"><title>KeyPresser PCs</title>
 <div class=card><div class=row><b>Your PCs</b> <span class=muted id=info></span>
 <span style="flex:1"></span><div class=row style="flex:1 1 260px;justify-content:flex-end">
 <input id=newname placeholder="New PC name" style="flex:1 1 140px">
-<button onclick=addpc()>➕ Add PC</button></div></div><div id=tok class=muted></div></div>
+<button onclick=addpc()>➕ Add PC</button></div></div><div id=tok class=muted></div>
+<label class=muted style="display:flex;gap:6px;align-items:center;margin-top:8px"><input type=checkbox id=strict onchange="setStrict(this.checked)">
+🔐 Only signed KeyPresser apps can connect (needs KeyPresser 2.0.85 or newer on every PC)</label></div>
 <div id=list class="grid pcs"></div></main>
 <script>
 async function load(){
@@ -768,7 +1012,9 @@ async function load(){
  for(const p of pcs){
   h+=`<div class="card pc" onclick="location='/pc/${encodeURIComponent(p.name)}'">
   <h3><span class="dot ${p.online?p.state:'offline'}"></span>${p.name}
-  ${p.live?'<span style="color:#e11d48">⚡ LIVE</span>':''}</h3>
+  ${p.live?'<span style="color:#e11d48">⚡ LIVE</span>':''}
+  ${p.auth=='signed'?'<span title="Signed connection" style="font-size:13px">🔐</span>':p.auth=='token'?'<span title="Old KeyPresser - sends its token. Update it." style="font-size:12px;color:#b45309">⚠ old app</span>':''}
+  ${p.guests?`<span title="Active guest links" style="font-size:13px">🔗${p.guests}</span>`:''}</h3>
   <div>${p.online?p.state:'offline'} · ${p.project||''} ${p.sequence?'· '+p.sequence:''}</div>
   <div class=muted>${p.step||''}</div>
   <div class=muted>${p.error?'⚠ '+p.error:''}</div>
@@ -787,6 +1033,9 @@ async function delPc(name){
  const d=await r.json().catch(()=>({}));
  if(d.ok){alert('🗑 '+name+' is deleted');if(location.pathname!='/')location='/';else load()}
  else alert('✖ '+(d.error||'not deleted'))}
+async function setStrict(on){if(on&&!confirm('Only signed apps can connect.\\nPCs with an older KeyPresser (⚠ old app) will be cut off until you update them. Turn it on?')){document.getElementById('strict').checked=false;return}
+ await fetch('/ui/settings',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({strict:on})})}
+fetch('/ui/settings').then(r=>r.json()).then(d=>{document.getElementById('strict').checked=!!d.strict}).catch(()=>{});
 async function addpc(){
  let n=document.getElementById('newname').value.trim(); if(!n)return;
  let r=await fetch('/ui/pcs',{method:'POST',headers:{'Content-Type':'application/json'},
@@ -904,6 +1153,7 @@ transform:translate(-50%,-50%)}
   <button onclick="cmd('next_loop')">🔄 Next loop</button>
   <button onclick="gotoStep()">↩ Go to step…</button>
   <button onclick="if(confirm('Restart KeyPresser on this PC?'))cmd('restart_app')">♻ Restart app</button>
+  <button onclick="guestDlg()">🔗 Guest link</button>
   <button style="background:#ffe4e6;color:#be123c" onclick="delPc(NAME)">🗑 Delete PC</button>
   <button id=updb onclick="if(confirm('Update KeyPresser on this PC to the newest version? It closes and opens again.'))cmd('update_app')">⬆ Update app</button>
   </div><div style="display:flex;gap:6px;margin-top:8px">
@@ -917,6 +1167,21 @@ transform:translate(-50%,-50%)}
   <div id=counts class=muted></div></div>
  <div class=card><b>Log</b><div id=log></div></div>
 </div></div></main>
+<div id=gbg style="display:none;position:fixed;inset:0;background:#0008;z-index:70;align-items:center;justify-content:center;padding:10px">
+ <div class=card style="max-width:520px;width:100%;max-height:90vh;overflow:auto">
+  <h3 style="margin-top:0">🔗 Guest link - view only</h3>
+  <div class=muted>Anyone with the link can WATCH this PC's screen (no keyboard, no mouse, no files).
+   It stops working by itself.</div>
+  <div class=row style="margin:12px 0">
+   <select id=gmin style="padding:8px"><option value=10 selected>10 minutes</option><option value=30>30 minutes</option>
+    <option value=60>1 hour</option><option value=180>3 hours</option><option value=1440>1 day</option><option value=10080>7 days</option></select>
+   <input id=gmin2 type=number min=1 placeholder="or minutes" style="width:110px;padding:8px">
+   <input id=glabel placeholder="note (who is it for?)" style="flex:1;padding:8px">
+   <button class=main onclick="guestNew()">➕ Make link</button></div>
+  <div id=gnew></div>
+  <b>Active links</b><div id=glist class=muted style="margin-top:6px">…</div>
+  <div style="text-align:right;margin-top:12px"><button onclick="document.getElementById('gbg').style.display='none'">Close</button></div>
+ </div></div>
 <div id=fs><div id=fsbar>
  <b id=fsname></b><span id=fsinfo style="opacity:.8"></span><span style="flex:1"></span>
  <button id=fskb onclick="fsKb()">⌨ <span class=lbl>Keyboard: </span><i>OFF</i></button>
@@ -966,8 +1231,11 @@ const img=document.getElementById('screen');
 img.addEventListener('click',e=>{ if(fsOn||!S.keys_allowed)return;
  const r=img.getBoundingClientRect(); const fx=(e.clientX-r.left)/r.width, fy=(e.clientY-r.top)/r.height;
  if(confirm('Click on the PC here?'))cmd('click',{fx:fx,fy:fy})});
+let cfgDone=false;
 async function tick(){
- try{ S=await api('/state'+(live?'?live=1':''));}catch(e){return}
+ try{ S=await api('/state'+(live&&!document.hidden?'?live=1':''));}catch(e){return}
+ if(!cfgDone&&S.shot_cfg){cfgDone=true;const c=S.shot_cfg,v=(c.smart?'s':'')+c.every,sel=document.getElementById('every');
+  for(const o of sel.options)if(Math.abs(parseFloat(o.value.replace('s',''))-c.every)<0.001&&o.value.startsWith('s')==!!c.smart)sel.value=o.value}
  const st=S.online?S.state:'offline';
  document.getElementById('badge').innerHTML=`<span class="dot ${st}"></span>${st}`;
  document.getElementById('head').textContent=(S.project||'-')+(S.sequence?'  ·  '+S.sequence:'')+(S.loop?'  ·  loop '+S.loop:'');
@@ -1143,6 +1411,27 @@ async function delPc(name){
  const d=await r.json().catch(()=>({}));
  if(d.ok){alert('🗑 '+name+' is deleted');if(location.pathname!='/')location='/';else load()}
  else alert('✖ '+(d.error||'not deleted'))}
+
+// ---------- 🔗 guest links
+async function guestDlg(){document.getElementById('gbg').style.display='flex';document.getElementById('gnew').innerHTML='';guestList()}
+function fmtLeft(s){s=Math.max(0,s);return s>=86400?Math.floor(s/86400)+' d '+Math.floor(s%86400/3600)+' h':s>=3600?Math.floor(s/3600)+' h '+Math.floor(s%3600/60)+' min':Math.floor(s/60)+' min '+(s%60)+' s'}
+async function guestList(){const d=await api('/guests');const el=document.getElementById('glist');
+ el.innerHTML=(d.out||[]).map(g=>`<div class=row style="justify-content:space-between;border-bottom:1px solid #e2e8f0;padding:6px 0">
+  <span>${g.label?'<b>'+g.label.replace(/[<>&]/g,'')+'</b> · ':''}ends in ${fmtLeft(g.left)}</span>
+  <button style="background:#ffe4e6;color:#be123c" onclick="guestDel('${g.id}')">🗑 Delete</button></div>`).join('')||'No active links.'}
+async function guestNew(){const m=+document.getElementById('gmin2').value||+document.getElementById('gmin').value;
+ const d=await api('/guest',{method:'POST',headers:{'Content-Type':'application/json'},
+  body:JSON.stringify({minutes:m,label:document.getElementById('glabel').value})});
+ if(!d.ok){alert(d.error||'failed');return}
+ const url=location.origin+d.path;
+ document.getElementById('gnew').innerHTML=`<div style="background:#dcfce7;border-radius:10px;padding:10px;margin-bottom:10px">✔ Link ready - ends in ${fmtLeft(Math.round(d.exp-Date.now()/1000))}<br>
+  <input id=gurl value="${url}" style="width:100%;margin:6px 0;padding:8px" onclick="this.select()" readonly>
+  <button class=main onclick="navigator.clipboard.writeText(document.getElementById('gurl').value).then(()=>this.textContent='✔ Copied')">📋 Copy link</button>
+  ${navigator.share?`<button onclick="navigator.share({url:document.getElementById('gurl').value,title:'Live screen'})">📤 Share</button>`:''}</div>`;
+ guestList()}
+async function guestDel(id){if(!confirm('Delete this guest link? It stops working at once.'))return;
+ await fetch('/ui/guest/'+id,{method:'DELETE'});guestList()}
+setInterval(()=>{if(document.getElementById('gbg').style.display=='flex')guestList()},5000);
 paint(); tick(); setInterval(tick,1000);
 </script></body></html>"""
 
@@ -1678,6 +1967,63 @@ Promise.all([tick(),libList()]).then(()=>{const h=decodeURIComponent(location.ha
  if(localStorage.kpView=='steps')VIEW='steps';
  if(h&&allFiles().includes(h)){setCur(h);load(true)}else if(!NAME&&!LIB.length)msg('📚 The library is empty - ⬆ Upload .json files (several at once is fine), or ➕ New. On a PC page use 📚 Copy to library.')});
 setInterval(tick,3000);
+</script></body></html>"""
+
+
+GUEST_GONE = """<!doctype html><html><head><meta name=viewport
+content="width=device-width,initial-scale=1"><title>Link ended</title></head>
+<body style="font-family:Segoe UI,Arial;background:#0f172a;color:#e2e8f0;display:flex;
+align-items:center;justify-content:center;height:100vh;margin:0;text-align:center">
+<div><div style="font-size:48px">⏱</div><h2>This link has ended</h2>
+<p style="color:#94a3b8">Ask for a new link if you still need to watch.</p></div></body></html>"""
+
+GUEST_HTML = r"""<!doctype html><html><head><meta name=viewport
+content="width=device-width,initial-scale=1"><title>{{name}} - live</title>
+<meta name=robots content=noindex>
+<style>*{box-sizing:border-box}html,body{margin:0;height:100%;background:#0b1120;color:#e2e8f0;
+font-family:Segoe UI,Roboto,Arial,sans-serif}#top{display:flex;align-items:center;gap:10px;padding:8px 12px;
+background:#111827;flex-wrap:wrap}#top b{font-size:16px}.pill{background:#1f2937;border-radius:999px;padding:4px 10px;font-size:13px}
+.dot{display:inline-block;width:9px;height:9px;border-radius:50%;background:#64748b;margin-right:5px}.dot.on{background:#22c55e}
+#wrap{position:absolute;top:44px;left:0;right:0;bottom:0;display:flex;align-items:center;justify-content:center;padding:6px}
+#screen{max-width:100%;max-height:100%;object-fit:contain;border-radius:6px;background:#000}
+button{background:#334155;color:#fff;border:0;border-radius:8px;padding:6px 12px;font-size:14px;cursor:pointer}
+#msg{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;text-align:center;color:#94a3b8;pointer-events:none}
+</style></head><body>
+<div id=top><b>📺 {{name}}</b><span class=pill><span class=dot id=dot></span><span id=st>connecting…</span></span>
+<span class=pill>👁 view only</span><span class=pill id=left></span><span style="flex:1"></span>
+<span id=rate style="font-size:12px;color:#94a3b8"></span><button onclick="fs()">⛶</button></div>
+<div id=wrap><img id=screen alt=""><div id=msg>Waiting for the screen…</div></div>
+<script>
+const T=location.pathname.replace(/\/$/,''); const img=document.getElementById('screen');
+const SM={after:0,cv:null,ctx:null,busy:false,again:false,url:null,old:null};let ended=false,frames=[];
+function gone(){ended=true;document.body.innerHTML='<div style="display:flex;height:100vh;align-items:center;justify-content:center;text-align:center"><div><div style="font-size:48px">⏱</div><h2>This link has ended</h2></div></div>'}
+async function info(){if(ended)return;try{const r=await fetch(T+'/info',{cache:'no-store'});if(r.status==410)return gone();
+ const d=await r.json();document.getElementById('dot').className='dot'+(d.online?' on':'');
+ document.getElementById('st').textContent=d.online?'online':'offline';
+ const m=Math.max(0,d.left);document.getElementById('left').textContent='⏱ ends in '+(m>=3600?Math.floor(m/3600)+' h '+Math.floor(m%3600/60)+' min':Math.floor(m/60)+':'+String(m%60).padStart(2,'0'))}catch(e){}}
+async function step(){const r=await fetch(T+'/smart?after='+SM.after,{cache:'no-store'});
+ if(r.status==410)return gone(); if(!r.ok){await new Promise(x=>setTimeout(x,1000));return}
+ const buf=await r.arrayBuffer();if(buf.byteLength<4)return;
+ const hl=new DataView(buf).getUint32(0);const hd=JSON.parse(new TextDecoder().decode(new Uint8Array(buf,4,hl)));
+ let off=4+hl,drew=false;
+ for(const f of hd.frames){const part=new Uint8Array(buf,off,f.len);off+=f.len;
+  if(f.kind!='key'&&!SM.ctx){SM.after=f.sid;continue}
+  let bm;try{bm=await createImageBitmap(new Blob([part],{type:'image/jpeg'}))}catch(e){continue}
+  if(f.kind=='key'){const [W,H]=String(f.size).split('x').map(Number);if(!SM.cv)SM.cv=document.createElement('canvas');
+   if(SM.cv.width!=(W||bm.width)||SM.cv.height!=(H||bm.height)){SM.cv.width=W||bm.width;SM.cv.height=H||bm.height}
+   SM.ctx=SM.cv.getContext('2d');SM.ctx.drawImage(bm,0,0)}
+  else{const Tl=f.tile,per=f.per||16;f.tiles.forEach(([c,rw],k)=>SM.ctx.drawImage(bm,(k%per)*Tl,Math.floor(k/per)*Tl,Tl,Tl,c*Tl,rw*Tl,Tl,Tl))}
+  if(bm.close)bm.close();SM.after=f.sid;drew=true}
+ if(drew){show();const n=Date.now();frames.push(n);frames=frames.filter(x=>n-x<3000);
+  document.getElementById('rate').textContent=(frames.length/3).toFixed(1)+' updates/s';document.getElementById('msg').style.display='none'}}
+function show(){if(SM.busy){SM.again=true;return}SM.busy=true;SM.cv.toBlob(b=>{SM.busy=false;
+ if(b){if(SM.old)URL.revokeObjectURL(SM.old);SM.old=SM.url;SM.url=URL.createObjectURL(b);img.src=SM.url}
+ if(SM.again){SM.again=false;show()}},'image/jpeg',0.93)}
+async function loop(){while(!ended){if(document.hidden){await new Promise(x=>setTimeout(x,1000));continue}
+ try{await step()}catch(e){await new Promise(x=>setTimeout(x,1500))}}}
+function fs(){const w=document.getElementById('wrap');(w.requestFullscreen?w.requestFullscreen():null)}
+img.addEventListener('contextmenu',e=>e.preventDefault());
+info();setInterval(info,5000);loop();
 </script></body></html>"""
 
 

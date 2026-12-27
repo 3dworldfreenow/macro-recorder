@@ -727,22 +727,68 @@ start "" "{exe}" {args}
 REMOTE = {"url": "", "token": "", "on": False, "keys": False}
 
 
-def _rhttp(method, path, body=None, raw=None, timeout=20, ctype=None):
+REMOTE_CLOCK = {"off": 0.0}         # server time - this PC's time
+
+
+def remote_auth(method, path, body=b""):
+    """🔐 Sign a request to the server with this PC's token (HMAC-SHA256
+    over method, path, time, a random nonce and the body). The token is
+    never sent, a copied request can't be sent again, and a changed
+    picture or command is refused."""
+    import hashlib
+    import hmac as _hmac
+    import secrets as _sec
+    tok = REMOTE["token"].encode()
+    t = str(int(time.time() + REMOTE_CLOCK["off"]))
+    nonce = _sec.token_hex(12)
+    msg = "\n".join([method.upper(), path, t, nonce,
+                     hashlib.sha256(body or b"").hexdigest()])
+    return {"X-KP-Id": hashlib.sha256(tok).hexdigest()[:16], "X-KP-Time": t,
+            "X-KP-Nonce": nonce,
+            "X-KP-Sig": _hmac.new(tok, msg.encode(), hashlib.sha256)
+            .hexdigest()}
+
+
+def _clock_fix(text):
+    try:
+        d = json.loads(text or "{}")
+        if d.get("error") == "clock" and d.get("time"):
+            REMOTE_CLOCK["off"] = float(d["time"]) - time.time()
+            return True
+    except Exception:
+        pass
+    return False
+
+
+def _rhttp(method, path, body=None, raw=None, timeout=20, ctype=None,
+           _again=True):
     import urllib.request
     import urllib.error
     url = REMOTE["url"].rstrip("/") + path
     data = raw if raw is not None else (json.dumps(body).encode()
                                         if body is not None else None)
-    h = {"Authorization": "Bearer " + REMOTE["token"]}
+    h = remote_auth(method, path, data)
     if data is not None:
         h["Content-Type"] = ctype or "application/json"
     req = urllib.request.Request(url, data=data, method=method, headers=h)
     try:
         with urllib.request.urlopen(req, timeout=timeout) as r:
-            return json.loads(r.read().decode("utf-8") or "{}")
+            out = json.loads(r.read().decode("utf-8") or "{}")
+            if isinstance(out, dict) and out.get("time"):
+                REMOTE_CLOCK["off"] += 0.3 * (float(out["time"]) -
+                                              time.time() -
+                                              REMOTE_CLOCK["off"])
+            return out
     except urllib.error.HTTPError as e:
         if e.code == 401:
-            raise RuntimeError("server says: wrong token")
+            txt = e.read().decode("utf-8", "replace")
+            if _again and _clock_fix(txt):           # this PC's clock is off
+                return _rhttp(method, path, body, raw, timeout, ctype, False)
+            try:
+                why = json.loads(txt).get("error", "")
+            except Exception:
+                why = ""
+            raise RuntimeError("server says: " + (why or "wrong token"))
         raise RuntimeError(f"server error {e.code}")
     except urllib.error.URLError as e:
         raise RuntimeError(f"cannot reach server ({e.reason})")
@@ -1002,9 +1048,9 @@ class RemoteClient:
                 import urllib.request
                 req = urllib.request.Request(
                     REMOTE["url"].rstrip("/") + "/api/shot", data=img,
-                    method="POST", headers={
-                        "Authorization": "Bearer " + REMOTE["token"],
-                        "Content-Type": "image/jpeg", "X-Screen": size})
+                    method="POST", headers=dict(
+                        remote_auth("POST", "/api/shot", img),
+                        **{"Content-Type": "image/jpeg", "X-Screen": size}))
                 urllib.request.urlopen(req, timeout=20).read()
             except Exception as e:
                 self.err = f"screenshot: {e}"
@@ -1044,7 +1090,7 @@ class RemoteClient:
                 t_up = time.time()
                 conn.request("POST", (u.path.rstrip("/") or "") + "/api/shot",
                              body=img, headers={
-                                 "Authorization": "Bearer " + REMOTE["token"],
+                                 **remote_auth("POST", "/api/shot", img),
                                  "Content-Type": "image/jpeg",
                                  "X-Screen": size,
                                  "X-Captured": f"{t_cap:.4f}"})
@@ -1139,7 +1185,7 @@ class RemoteClient:
                 conn.request(
                     "POST", (u.path.rstrip("/") or "") + "/api/smart",
                     body=body, headers={
-                        "Authorization": "Bearer " + REMOTE["token"],
+                        **remote_auth("POST", "/api/smart", body),
                         "Content-Type": "image/jpeg", "X-Kind": kind,
                         "X-Tiles": ";".join(f"{c},{r}" for c, r in tiles),
                         "X-Tile": str(SMART_TILE), "X-Per": str(per),
