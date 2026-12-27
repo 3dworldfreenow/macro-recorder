@@ -172,9 +172,24 @@ strm.close()
 st_ = state()
 print(f"     🎬 stream mode: {n_ / 5:.1f} pictures/s in the dashboard stream "
       f"(server got {st_.get('fps')}/s) - times: {st_.get('stream')}")
-tick.kill()
 check(n_ / 5 >= 1, "🎬 stream mode works (speed depends on the PC; "
       "this test VM has no graphics card)")
+cmd("shot", every=0.1, smart=True)
+time.sleep(2)
+kinds, nb, after, t0 = [], 0, 0, time.time()
+while time.time() - t0 < 6:
+    raw = op.open(B + f"/ui/pc/PC-1/smart?after={after}", timeout=10).read()
+    hl = int.from_bytes(raw[:4], "big")
+    for f in json.loads(raw[4:4 + hl])["frames"]:
+        kinds.append(f["kind"])
+        nb += f["len"]
+        after = f["sid"]
+print(f"     🧩 smart: {len(kinds)} updates in 6 s ({kinds.count('key')} full, "
+      f"{kinds.count('delta')} only-changes), {nb / 6 / 1024:.1f} KB/s - "
+      f"{state().get('stream')}")
+check("key" in kinds and kinds.count("delta") >= 3,
+      "🧩 smart live: one full picture, then only the changed squares")
+tick.kill()
 cmd("shot", every=1)
 
 print("5b) see / edit files from the server")

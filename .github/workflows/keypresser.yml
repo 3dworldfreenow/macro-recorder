@@ -796,6 +796,12 @@ jobs:
           Get-Process msedge -ErrorAction SilentlyContinue | Stop-Process -Force
           python tests\webui_test.py
           if ($LASTEXITCODE -ne 0) { throw "new window test failed" }
+      - name: Test start with Windows / keep running
+        shell: pwsh
+        run: |
+          $env:PYTHONIOENCODING = "utf-8"
+          python tests\background_test.py
+          if ($LASTEXITCODE -ne 0) { throw "background test failed" }
       - name: Test the in-app update
         shell: pwsh
         run: |

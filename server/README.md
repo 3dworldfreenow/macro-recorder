@@ -66,6 +66,10 @@ The ☁ button turns green **☁ ✔** when connected, red **⚡ LIVE** when som
   tap the picture to click (if allowed on that PC). Live turns off by itself
   5 minutes after you close the page.
 
+- **🧩 Smart live (30 / 15 / 10 per second):** the PC sends one full picture,
+  then only the 64×64 squares that changed (packed into one small JPEG) and a
+  full picture again every 10 s. Much less internet on screens that mostly
+  stay the same. The old modes are still there.
 - **⛶ Full screen:** live picture with ⌨ keyboard and 🖱 mouse (tap, double tap,
   long press = right click, scroll), a key bar for phones, 📱 type box.
 - **📝 Files:** open `keypresser_settings.json` or any `projects/<name>.json` of

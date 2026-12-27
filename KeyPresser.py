@@ -720,6 +720,7 @@ start "" "{exe}" {args}
     env = {k: v for k, v in os.environ.items()
            if not k.upper().startswith(("_PYI", "_MEI"))}
     env["PYINSTALLER_RESET_ENVIRONMENT"] = "1"
+    env["KP_RESTARTED"] = "1"
     subprocess.Popen(["cmd", "/c", bat], creationflags=0x08000000,
                      close_fds=True, env=env)        # CREATE_NO_WINDOW
     return bat
@@ -810,6 +811,110 @@ def screen_jpeg(maxw=960, quality=45, fast=False):
     return out.getvalue(), f"{vw}x{vh}"
 
 
+# ------------------------------------------------ 🚀 start with Windows
+AUTORUN_KEY = r"Software\Microsoft\Windows\CurrentVersion\Run"
+INSTANCE_FILE = os.path.join(os.environ.get("LOCALAPPDATA") or BASE_DIR,
+                             "KeyPresser", "instance.json")
+
+
+def launch_cmd(extra=""):
+    if getattr(sys, "frozen", False):
+        return f'"{sys.executable}" {extra}'.strip()
+    py = sys.executable.replace("python.exe", "pythonw.exe")
+    return f'"{py}" "{os.path.abspath(__file__)}" {extra}'.strip()
+
+
+def autostart_on():
+    try:
+        import winreg
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, AUTORUN_KEY) as k:
+            winreg.QueryValueEx(k, "KeyPresser")
+        return True
+    except OSError:
+        return False
+
+
+def autostart_set(on):
+    """Start KeyPresser (hidden, connected to the server) when you sign in
+    to Windows. No admin needed."""
+    import winreg
+    with winreg.OpenKey(winreg.HKEY_CURRENT_USER, AUTORUN_KEY, 0,
+                        winreg.KEY_SET_VALUE) as k:
+        if on:
+            winreg.SetValueEx(k, "KeyPresser", 0, winreg.REG_SZ,
+                              launch_cmd("--background"))
+        else:
+            try:
+                winreg.DeleteValue(k, "KeyPresser")
+            except FileNotFoundError:
+                pass
+
+
+def instance_ping(msg=b"ping"):
+    """Is KeyPresser already running? (it listens on a local port)"""
+    import socket
+    try:
+        with open(INSTANCE_FILE, encoding="utf-8") as f:
+            d = json.load(f)
+        with socket.create_connection(("127.0.0.1", int(d["port"])),
+                                      timeout=1.5) as c:
+            c.sendall(msg + b"\n")
+            return c.recv(8).startswith(b"ok")
+    except Exception:
+        return False
+
+
+def screen_image(maxw=1280):
+    """Whole screen as a Pillow picture (for 🧩 smart live)."""
+    from PIL import Image
+    vx, vy, vw, vh = virtual_screen()
+    scale = min(1.0, maxw / float(vw))
+    if _fast_method() == "copy":
+        raw, W, H = _grab_bgra(vx, vy, vw, vh, 1, True)
+        img = Image.frombuffer("RGB", (W, H), raw, "raw", "BGRX", 0, 1)
+        if scale < 1:
+            img = img.resize((max(1, int(W * scale)), max(1, int(H * scale))),
+                             Image.BILINEAR, reducing_gap=2.0)
+    else:
+        raw, W, H = _grab_bgra(vx, vy, vw, vh, scale, True)
+        img = Image.frombuffer("RGB", (W, H), raw, "raw", "BGRX", 0, 1)
+    return img, f"{vw}x{vh}"
+
+
+SMART_TILE = 64
+
+
+def changed_tiles(prev, cur, tile=SMART_TILE, level=10):
+    """Which tile x tile squares changed (list of (col, row)). Done with
+    Pillow only: difference -> threshold -> two 8x shrinks."""
+    from PIL import Image, ImageChops
+    W, H = cur.size
+    cols, rows = (W + tile - 1) // tile, (H + tile - 1) // tile
+    d = ImageChops.difference(prev, cur).convert("L").point(
+        lambda v: 255 if v > level else 0)
+    if d.size != (cols * tile, rows * tile):
+        pad = Image.new("L", (cols * tile, rows * tile))
+        pad.paste(d, (0, 0))
+        d = pad
+    g = d.reduce(8).point(lambda v: 255 if v else 0).reduce(tile // 8)
+    data = g.tobytes()
+    return [(i % cols, i // cols) for i, v in enumerate(data) if v], \
+        cols * rows
+
+
+def tile_atlas(img, tiles, tile=SMART_TILE, per=16):
+    """Put the changed squares next to each other in one picture."""
+    from PIL import Image
+    n = len(tiles)
+    per = max(1, min(per, n))
+    atlas = Image.new("RGB", (per * tile, ((n + per - 1) // per) * tile))
+    for k, (c, r) in enumerate(tiles):
+        atlas.paste(img.crop((c * tile, r * tile, c * tile + tile,
+                              r * tile + tile)),
+                    ((k % per) * tile, (k // per) * tile))
+    return atlas, per
+
+
 class RemoteClient:
     """Talks to your KeyPresser server: status out, commands in."""
 
@@ -826,10 +931,12 @@ class RemoteClient:
         self.wake = threading.Event()
         self.frame, self.frame_taken, self.frame_sent_t = None, 0, 0
         self.frame_lock = threading.Lock()
+        self.smart, self.need_key = False, True
         self.inq = queue.Queue()
         for fn in (self._hb_loop, self._live_loop, self._shot_loop,
                    self._stream_cap, self._stream_cap, self._stream_up,
-                   self._stream_up, self._stream_up, self._input_loop):
+                   self._stream_up, self._stream_up, self._input_loop,
+                   self._smart_loop):
             threading.Thread(target=fn, daemon=True).start()
 
     # -- loops
@@ -871,7 +978,9 @@ class RemoteClient:
             time.sleep(0.03)
             if not (REMOTE["on"] and self.connected):
                 continue
-            streaming = self.live and self.pics and 0 < self.shot_every <= 0.1
+            streaming = self.live and self.pics and (
+                0 < self.shot_every <= 0.1 or
+                (self.smart and self.shot_every > 0))
             due = self.shot_now or (self.live and self.pics and self.shot_every > 0 and
                                     not streaming and
                                     time.time() - last >= self.shot_every)
@@ -910,7 +1019,7 @@ class RemoteClient:
         while True:
             fr = self.frame
             if not (self.live and self.pics and self.shot_every and self.shot_every <= 0.1
-                    and fr and fr[0] > sent):
+                    and not self.smart and fr and fr[0] > sent):
                 if conn and not (self.live and self.pics and 0 < self.shot_every <= 0.1):
                     try:
                         conn.close()
@@ -959,7 +1068,7 @@ class RemoteClient:
         while True:
             iv = self.shot_every * 2
             if not (self.live and self.pics and REMOTE["on"] and self.connected and
-                    0 < iv <= 0.2):
+                    0 < iv <= 0.2 and not self.smart):
                 time.sleep(0.05)
                 continue
             t0 = time.time()
@@ -978,6 +1087,84 @@ class RemoteClient:
                 self.err = f"screenshot: {e}"
                 time.sleep(0.5)
             time.sleep(max(0.0, iv - (time.time() - t0)))
+
+    # -- 🧩 smart live: only the squares that changed
+    def _smart_loop(self):
+        import http.client
+        import io
+        import urllib.parse
+        prev, conn, last_key = None, None, 0.0
+        while True:
+            on = (self.live and self.pics and self.smart and REMOTE["on"]
+                  and self.connected and self.shot_every > 0)
+            if not on:
+                prev = None
+                if conn:
+                    try:
+                        conn.close()
+                    except Exception:
+                        pass
+                    conn = None
+                time.sleep(0.05)
+                continue
+            t0 = time.time()
+            try:
+                img, size = screen_image(1280)
+                STREAM_STATS["grabs"] += 1
+                kind, tiles, per = "delta", [], 16
+                if prev is None or prev.size != img.size or self.need_key \
+                        or t0 - last_key > 10:
+                    kind = "key"
+                else:
+                    tiles, total = changed_tiles(prev, img)
+                    if not tiles:
+                        time.sleep(max(0.0, self.shot_every -
+                                       (time.time() - t0)))
+                        continue
+                    if len(tiles) > total * 0.55:
+                        kind = "key"
+                out = io.BytesIO()
+                if kind == "key":
+                    img.save(out, "JPEG", quality=62, optimize=False)
+                    tiles = []
+                else:
+                    atlas, per = tile_atlas(img, tiles)
+                    atlas.save(out, "JPEG", quality=62, optimize=False)
+                body = out.getvalue()
+                u = urllib.parse.urlsplit(REMOTE["url"])
+                if conn is None:
+                    C = http.client.HTTPSConnection if u.scheme == "https" \
+                        else http.client.HTTPConnection
+                    conn = C(u.netloc, timeout=15)
+                conn.request(
+                    "POST", (u.path.rstrip("/") or "") + "/api/smart",
+                    body=body, headers={
+                        "Authorization": "Bearer " + REMOTE["token"],
+                        "Content-Type": "image/jpeg", "X-Kind": kind,
+                        "X-Tiles": ";".join(f"{c},{r}" for c, r in tiles),
+                        "X-Tile": str(SMART_TILE), "X-Per": str(per),
+                        "X-Size": f"{img.size[0]}x{img.size[1]}",
+                        "X-Screen": size})
+                resp = conn.getresponse()
+                r = json.loads(resp.read() or b"{}")
+                if resp.status != 200:
+                    raise RuntimeError(r.get("error") or resp.status)
+                prev = img
+                if kind == "key":
+                    last_key, self.need_key = t0, False
+                if r.get("need_key"):
+                    self.need_key = True
+                STREAM_STATS["n"] += 1
+            except Exception as e:
+                self.err = f"smart screen: {e}"
+                prev = None
+                try:
+                    conn.close()
+                except Exception:
+                    pass
+                conn = None
+                time.sleep(0.5)
+            time.sleep(max(0.0, self.shot_every - (time.time() - t0)))
 
     # -- commands
     def _apply(self, r):
@@ -1062,6 +1249,8 @@ class RemoteClient:
                 return self._ack(c, True, msg)
             if n == "shot":
                 if "every" in c:
+                    self.smart = bool(c.get("smart"))
+                    self.need_key = True
                     self.shot_every = max(0.0, float(c.get("every") or 0))
                     if 0 < self.shot_every < 1 / 30:
                         self.shot_every = 1 / 30        # max 30 per second
@@ -6574,7 +6763,7 @@ class App:
         self.listener = keyboard.Listener(on_press=self._on_key)
         self.listener.daemon = True
         self.listener.start()
-        root.protocol("WM_DELETE_WINDOW", self.close)
+        root.protocol("WM_DELETE_WINDOW", self.close_button)
         root.after(50, self.poll)
         root.after(150, self._track_mouse)
         root.after(200, self._live_tick)
@@ -6627,6 +6816,12 @@ class App:
         root.after(300, self._remote_tick)
         root.after(250, self._web_tick)
         root.after(8000, self._update_tick)
+        self.bg_close = bool(s.get("bg_close", False))
+        if getattr(args, "single", False):
+            threading.Thread(target=self._instance_server,
+                             daemon=True).start()
+        if getattr(args, "background", False):
+            root.withdraw()                 # started with Windows: hidden
         if os.environ.get("KP_STARTED_FILE"):          # used by the tests
             try:
                 with open(os.environ["KP_STARTED_FILE"], "a") as f:
@@ -6638,7 +6833,8 @@ class App:
             root.after(1500, self.do_update)
         want_web = args.webui or (self.ui_mode == "web" and not
                                   args.no_settings and not args.classic
-                                  and not os.environ.get("KP_CLASSIC"))
+                                  and not os.environ.get("KP_CLASSIC")
+                                  and not getattr(args, "background", False))
         if want_web:
             root.after(400, lambda: self.open_web(quiet=True))
         if args.gemini_base:
@@ -6729,6 +6925,7 @@ class App:
                 "ui": getattr(self, "ui_mode", "web"),
                 "web_geom": getattr(self, "web_geom", ""),
                 "ui_set": getattr(self, "ui_set", False),
+                "bg_close": getattr(self, "bg_close", False),
                 "web_zoom": getattr(self, "web_zoom", 0.9),
                 "gemini_key": key_save(GEMINI["key"]),
                 "remote": {"url": REMOTE["url"],
@@ -6848,6 +7045,8 @@ class App:
                            "live": bool(r and r.live)},
                 "version": APP_VERSION,
                 "zoom": getattr(self, "web_zoom", 0.9),
+                "bg_close": getattr(self, "bg_close", False),
+                "autostart": self._autostart_cached(),
                 "update": ({"build": self.update_avail.get("build"),
                             "notes": self.update_avail.get("notes", "")}
                            if self.update_avail else None),
@@ -6874,8 +7073,12 @@ class App:
                 if w.closed_at and time.time() - w.closed_at < 2.5:
                     pass                     # maybe a reload - wait a bit
                 elif self.root.state() == "withdrawn":
-                    self.close()             # the window was closed
-                    return
+                    if self.bg_close:        # keep running in the back
+                        self.web_on = False
+                        self._bg_note()
+                    else:
+                        self.close()         # the window was closed
+                        return
         self.root.after(200, self._web_tick)
 
     def web_get(self, path, q):
@@ -7336,6 +7539,16 @@ class App:
             self.use_classic()
             self.root.lift()
             return True, "Classic window opened"
+        if n == "autostart":
+            return self.set_autostart(bool(c.get("on")))
+        if n == "bg_close":
+            self.bg_close = bool(c.get("on"))
+            self._save_settings()
+            return True, ("🌙 Closing the window keeps KeyPresser running"
+                          if self.bg_close else "Closing the window quits")
+        if n == "quit":
+            self.root.after(200, self.close)
+            return True, "Bye"
         if n == "web_zoom":
             try:
                 self.web_zoom = max(0.7, min(1.6, float(c.get("value", 0.9))))
@@ -7499,6 +7712,128 @@ class App:
         threading.Thread(target=work, daemon=True).start()
         return True, "⬆ Downloading the update…"
 
+    # ------------------------------------------- 🌙 keep running / start up
+    def _instance_server(self):
+        import socket
+        try:
+            srv = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+            srv.bind(("127.0.0.1", 0))
+            srv.listen(4)
+            os.makedirs(os.path.dirname(INSTANCE_FILE), exist_ok=True)
+            with open(INSTANCE_FILE, "w", encoding="utf-8") as f:
+                json.dump({"port": srv.getsockname()[1],
+                           "pid": os.getpid()}, f)
+        except Exception:
+            return
+        while True:
+            try:
+                c, _ = srv.accept()
+                with c:
+                    c.settimeout(2)
+                    data = c.recv(32)
+                    c.sendall(b"ok")
+                if data.startswith(b"show"):
+                    self.q.put(("show_window", None))
+            except Exception:
+                time.sleep(0.2)
+
+    def show_window(self):
+        """Bring KeyPresser to the front (also after running hidden)."""
+        if self.ui_mode == "web" and not os.environ.get("KP_CLASSIC"):
+            if not (self.webui and self.web_on and self.webui.window_alive()):
+                if self.open_web(quiet=True):
+                    return
+            else:
+                return
+        self.root.deiconify()
+        self.root.lift()
+        try:
+            self.root.attributes("-topmost", True)
+            self.root.after(300, lambda: self.root.attributes("-topmost",
+                                                              False))
+            self.root.focus_force()
+        except Exception:
+            pass
+
+    def close_button(self):
+        if self.bg_close:
+            self.hide_to_back()
+        else:
+            self.close()
+
+    def hide_to_back(self):
+        self._save_settings()
+        if self.webui and self.web_on:
+            self.web_on = False
+            self.webui.close_window()
+        self.root.withdraw()
+        self._bg_note()
+
+    def _bg_note(self):
+        self.q.put(("status", "🌙 KeyPresser keeps running in the back "
+                              "(open it again to see it)"))
+        self.log("hidden - still running in the background")
+
+    def set_autostart(self, on):
+        self._as_t = 0
+        try:
+            autostart_set(on)
+        except Exception as e:
+            return False, f"could not change it: {e}"
+        return True, ("🚀 Starts with Windows (hidden) when you sign in"
+                      if on else "Won't start with Windows")
+
+    def _autostart_cached(self):
+        t = time.time()
+        if t - getattr(self, "_as_t", 0) > 3:
+            self._as_v, self._as_t = autostart_on(), t
+        return self._as_v
+
+    def startup_dialog(self):
+        d = tk.Toplevel(self.root)
+        d.title("Start-up & background")
+        d.configure(bg="#ffffff", padx=18, pady=14)
+        d.transient(self.root)
+        d.resizable(False, False)
+        auto = tk.BooleanVar(value=autostart_on())
+        bg = tk.BooleanVar(value=self.bg_close)
+        tk.Label(d, text="🚀 Start-up & background", bg="#ffffff",
+                 font=(FONT, 14, "bold")).pack(anchor="w")
+
+        def ch_auto():
+            ok, m = self.set_autostart(auto.get())
+            info.config(text=m, fg="#15803d" if ok else "#be123c")
+            auto.set(autostart_on())
+
+        def ch_bg():
+            self.bg_close = bg.get()
+            self._save_settings()
+            info.config(text="Closing the window now keeps KeyPresser "
+                        "running" if self.bg_close else
+                        "Closing the window now quits KeyPresser",
+                        fg="#15803d")
+        for var, txt, fn in (
+                (auto, "Start KeyPresser with Windows (hidden, connects to "
+                       "the server)", ch_auto),
+                (bg, "Keep running when I close the window (remote control "
+                     "stays on)", ch_bg)):
+            tk.Checkbutton(d, text=txt, variable=var, command=fn,
+                           bg="#ffffff", font=(FONT, 11), anchor="w",
+                           activebackground="#ffffff").pack(fill="x",
+                                                            pady=(8, 0))
+        tk.Label(d, text="To open it again: start KeyPresser like always - "
+                 "it shows the one that is running.\nIt runs after you sign "
+                 "in to Windows (Windows doesn't let normal apps run before "
+                 "that).", bg="#ffffff", fg="#64748b", justify="left",
+                 font=(FONT, 9)).pack(anchor="w", pady=(10, 0))
+        info = tk.Label(d, text="", bg="#ffffff", font=(FONT, 10))
+        info.pack(anchor="w", pady=(6, 0))
+        row = tk.Frame(d, bg="#ffffff")
+        row.pack(fill="x", pady=(12, 0))
+        big_button(row, "⏻ Quit KeyPresser", self.close, bg="#e11d48",
+                   abg="#f43f5e", size=10).pack(side="left")
+        big_button(row, "Close", d.destroy, size=10).pack(side="right")
+
     def _close_for_update(self):
         try:
             self.close()
@@ -7643,6 +7978,7 @@ class App:
             env = {k: v for k, v in os.environ.items()
                    if not k.upper().startswith(("_PYI", "_MEI"))}
             env["PYINSTALLER_RESET_ENVIRONMENT"] = "1"
+            env["KP_RESTARTED"] = "1"
             subprocess.Popen(cmd, close_fds=True, env=env)
         except Exception as e:
             self.status.set(f"✖ restart failed: {e}")
@@ -7856,6 +8192,9 @@ class App:
                                    abg="#6366f1", size=12, padx=12, pady=7)
         self.proj_btn.pack(side="left")
         keyboard_button(topbar).pack(side="right")
+        big_button(topbar, "🚀", self.startup_dialog, bg="#0f766e",
+                   abg="#14b8a6", size=11, padx=9, pady=6
+                   ).pack(side="right", padx=(0, 6))
         big_button(topbar, "🌐 New look", self.open_web, bg="#db2777",
                    abg="#ec4899", size=11, padx=9, pady=6
                    ).pack(side="right", padx=(0, 6))
@@ -10058,6 +10397,8 @@ class App:
                 msg, val = self.q.get_nowait()
                 if msg == "toggle":
                     self.toggle()
+                elif msg == "show_window":
+                    self.show_window()
                 elif msg == "addpoint":
                     self.add_point_here()
                 elif msg == "stop":
@@ -10210,7 +10551,27 @@ def main():
     p.add_argument("--quit-when-done", action="store_true")
     p.add_argument("--no-settings", action="store_true")
     p.add_argument("--log", default="")
+    p.add_argument("--background", action="store_true",
+                   help="start hidden (Windows start-up)")
+    p.add_argument("--set-autostart", choices=["on", "off"], default=None)
     args, _ = p.parse_known_args()
+    if args.set_autostart:
+        autostart_set(args.set_autostart == "on")
+        print("autostart", "on" if autostart_on() else "off")
+        return
+    # one KeyPresser at a time when you open it normally: a second start
+    # just shows the one that is already running
+    args.single = all(a == "--background" for a in sys.argv[1:])
+    if args.single and instance_ping(b"ping"):
+        if os.environ.get("KP_RESTARTED"):
+            for _ in range(30):              # the old one is closing
+                time.sleep(0.5)
+                if not instance_ping(b"ping"):
+                    break
+        else:
+            if not args.background:
+                instance_ping(b"show")
+            return
     root = tk.Tk()
     global FONT
     try:

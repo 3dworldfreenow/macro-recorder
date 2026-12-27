@@ -167,8 +167,56 @@ def api_shot(name):
         fr = st.setdefault("frames", [])
         fr.append(now)
         del fr[:-120]
+        _count_bytes(st, len(img))
         st["cond"].notify_all()                 # wake waiting dashboards
     return jsonify(ok=True)
+
+
+def _count_bytes(st, n):
+    b = st.setdefault("bytes", [])
+    b.append((time.time(), n))
+    del b[:-400]
+
+
+@app.post("/api/smart")
+@pc_auth
+def api_smart(name):
+    """🧩 Smart live: a full picture ('key') or only the squares that
+    changed ('delta', all packed in one small JPEG)."""
+    data = request.get_data()
+    if not data or len(data) > 4_000_000:
+        return jsonify(error="bad image"), 400
+    h = request.headers
+    kind = "key" if h.get("X-Kind") == "key" else "delta"
+    try:
+        tiles = [[int(a) for a in t.split(",")]
+                 for t in (h.get("X-Tiles") or "").split(";") if t]
+        tile, per = int(h.get("X-Tile", 64)), int(h.get("X-Per", 16))
+    except ValueError:
+        return jsonify(error="bad tiles"), 400
+    now = time.time()
+    with LOCK:
+        st = pc_state(name)
+        sm = st.setdefault("smart", {"frames": [], "need_key": True,
+                                     "sid": 0})
+        sm["sid"] += 1
+        fr = {"sid": sm["sid"], "kind": kind, "tiles": tiles, "tile": tile,
+              "per": per, "size": h.get("X-Size", ""), "data": data}
+        if kind == "key":
+            sm["frames"], sm["need_key"] = [fr], False
+            st["shot"], st["shot_time"] = data, now      # thumbnail too
+            st["shot_size"] = h.get("X-Screen", "")
+        elif sm["frames"]:
+            sm["frames"].append(fr)
+            if len(sm["frames"]) > 300:   # long chain: ask for a fresh key
+                sm["need_key"] = True
+        else:
+            sm["need_key"] = True
+        st.setdefault("frames", []).append(now)
+        del st["frames"][:-120]
+        _count_bytes(st, len(data))
+        st["cond"].notify_all()
+        return jsonify(ok=True, need_key=sm["need_key"])
 
 
 @app.post("/api/file")
@@ -243,6 +291,8 @@ def summary(name):
             "stream": s.get("stream", {}),
             "fps": round(len([t for t in st.get("frames", [])
                               if t > time.time() - 2]) / 2.0, 1),
+            "kbs": round(sum(n for t, n in st.get("bytes", [])
+                             if t > time.time() - 3) / 3072.0, 1),
             "ip": st["ip"]}
 
 
@@ -605,6 +655,43 @@ def ui_stream(name):
                              "X-Accel-Buffering": "no"}, direct_passthrough=True)
 
 
+@app.get("/ui/pc/<name>/smart")
+@login_required
+def ui_smart(name):
+    """New squares since `after` (or everything from the last full
+    picture). Binary: 4 bytes header length, JSON header, the JPEGs."""
+    pc_by_name(name)
+    after = int(request.args.get("after", 0) or 0)
+    end = time.time() + 3.0
+    with LOCK:
+        st = pc_state(name)
+        sm = st.setdefault("smart", {"frames": [], "need_key": True,
+                                     "sid": 0})
+        st["live_until"] = max(st["live_until"], time.time() + LIVE_SECS)
+        while True:
+            fs = sm["frames"]
+            if fs and fs[-1]["sid"] > after:
+                break
+            if not fs:
+                sm["need_key"] = True
+            if time.time() >= end:
+                break
+            st["cond"].wait(end - time.time())
+        fs = sm["frames"]
+        if fs and after < fs[0]["sid"]:
+            out = list(fs)                     # start again from the key
+        else:
+            out = [f for f in fs if f["sid"] > after]
+    head = json.dumps({"frames": [
+        dict({k: f[k] for k in ("sid", "kind", "tiles", "tile", "per",
+                                 "size")}, len=len(f["data"])) for f in out]}
+    ).encode()
+    body = len(head).to_bytes(4, "big") + head + b"".join(
+        f["data"] for f in out)
+    return Response(body, mimetype="application/octet-stream",
+                    headers={"Cache-Control": "no-store"})
+
+
 @app.get("/ui/pc/<name>/shot.jpg")
 @login_required
 def ui_shot(name):
@@ -779,7 +866,9 @@ transform:translate(-50%,-50%)}
   <div id=err style="color:#e11d48"></div></div>
  <div class=card><div class=shothead>
   <b>📺 Screen</b><span id=shotinfo class=muted></span><span style="flex:1"></span>
-  <select id=every onchange="cmd('shot',{every:+this.value})">
+  <select id=every onchange="shotCmd(this.value)">
+   <option value=s0.0334>🧩 Smart 30/s - only changes (less internet)</option>
+   <option value=s0.0667>🧩 Smart 15/s - only changes</option><option value=s0.1>🧩 Smart 10/s - only changes</option>
    <option value=0.0334>🎬 30 per second (max)</option><option value=0.0667>15 per second</option>
    <option value=0.1>10 per second</option>
    <option value=0.25>⚡ 4 per second</option><option value=0.5>2 per second</option>
@@ -835,6 +924,7 @@ transform:translate(-50%,-50%)}
  <button onclick="fsKeysBar()">🔣<span class=lbl> Keys</span></button>
  <button onclick="fsPhoneKb()" title="Phone / tablet keyboard">📱<span class=lbl> Type</span></button>
  <select id=fsevery onchange="every_set(this.value)" style="padding:5px;border-radius:8px;min-width:74px;flex:0 0 auto">
+  <option value=s0.0334>🧩 30/s</option><option value=s0.0667>🧩 15/s</option><option value=s0.1>🧩 10/s</option>
   <option value=0.0334>30/s</option><option value=0.0667>15/s</option>
   <option value=0.1>10/s</option><option value=0.25>4/s</option><option value=1>1/s</option></select>
  <button onclick="fsClose()">✕<span class=lbl> Exit</span></button></div>
@@ -869,7 +959,7 @@ function typeText(){let t=document.getElementById('txt'); if(t.value){cmd('type'
 function gotoStep(){let n=prompt('Go to step number:'); if(n)cmd('goto_step',{n:+n})}
 async function toggleLive(){live=!live; await api('/live',{method:'POST',
  headers:{'Content-Type':'application/json'},body:JSON.stringify({on:live})});
- if(live){cmd('shot',{every:+document.getElementById('every').value});screenLoop()} paint()}
+ if(live){shotCmd(document.getElementById('every').value);screenLoop()} paint()}
 function paint(){document.getElementById('livebtn').className=live?'live':'';
  document.getElementById('livebtn').textContent=live?'⚡ LIVE (tap to stop)':'⚡ Live'}
 const img=document.getElementById('screen');
@@ -896,15 +986,40 @@ async function tick(){
  if(S.live&&!live){live=true;paint()} if(!S.live&&live&&S.online){}
  if(!live&&S.shot_time&&S.shot_time!=lastShot){lastShot=S.shot_time; img.src=B+'/shot.jpg?t='+lastShot;}
  const age=S.shot_time?Math.max(0,Date.now()/1000-S.shot_time):null;
- document.getElementById('shotinfo').textContent=age==null?'':(live?`${(streaming?S.fps:fps).toFixed(1)} pictures/s · `:'')+(age<1.5?'live':'picture '+Math.round(age)+' s old');
+ document.getElementById('shotinfo').textContent=age==null?'':(live?`${(streaming?S.fps:fps).toFixed(1)} ${isSmart()?'updates':'pictures'}/s · ${S.kbs||0} KB/s · `:'')+(age<1.5||(live&&isSmart())?'live':'picture '+Math.round(age)+' s old');
 }
 let fps=0, frames=[], looping=false, streaming=false;
-function every(){return +document.getElementById('every').value}
+function every(){return parseFloat(String(document.getElementById('every').value).replace('s',''))}
+function isSmart(){return String(document.getElementById('every').value).startsWith('s')}
+function shotCmd(v){v=String(v);return cmd('shot',{every:parseFloat(v.replace('s','')),smart:v.startsWith('s')})}
+// ---- 🧩 smart live: full picture once, then only the squares that changed
+const SM={after:0,cv:null,ctx:null,busy:false,again:false,url:null,old:null};
+async function smartStep(){
+ const r=await fetch(B+'/smart?after='+SM.after,{cache:'no-store'});
+ if(r.status==401){location='/login';return}
+ if(!r.ok){await new Promise(x=>setTimeout(x,800));return}
+ const buf=await r.arrayBuffer(); if(buf.byteLength<4)return;
+ const hl=new DataView(buf).getUint32(0); const hd=JSON.parse(new TextDecoder().decode(new Uint8Array(buf,4,hl)));
+ let off=4+hl, drew=false;
+ for(const f of hd.frames){const part=new Uint8Array(buf,off,f.len);off+=f.len;
+  if(f.kind!='key'&&!SM.ctx){SM.after=f.sid;continue}
+  let bm;try{bm=await createImageBitmap(new Blob([part],{type:'image/jpeg'}))}catch(e){continue}
+  if(f.kind=='key'){const [W,H]=String(f.size).split('x').map(Number);
+   if(!SM.cv)SM.cv=document.createElement('canvas');
+   if(SM.cv.width!=(W||bm.width)||SM.cv.height!=(H||bm.height)){SM.cv.width=W||bm.width;SM.cv.height=H||bm.height}
+   SM.ctx=SM.cv.getContext('2d');SM.ctx.drawImage(bm,0,0)}
+  else{const T=f.tile,per=f.per||16;f.tiles.forEach(([c,rw],k)=>SM.ctx.drawImage(bm,(k%per)*T,Math.floor(k/per)*T,T,T,c*T,rw*T,T,T))}
+  if(bm.close)bm.close();SM.after=f.sid;drew=true}
+ if(drew){smartShow();const now=Date.now();frames.push(now);frames=frames.filter(x=>now-x<3000);fps=frames.length/3;lastShot=Date.now()/1000}}
+function smartShow(){if(!SM.cv)return;if(SM.busy){SM.again=true;return}SM.busy=true;
+ SM.cv.toBlob(b=>{SM.busy=false;if(b){if(SM.old)URL.revokeObjectURL(SM.old);SM.old=SM.url;SM.url=URL.createObjectURL(b);img.src=SM.url}
+  if(SM.again){SM.again=false;smartShow()}},'image/jpeg',0.93)}
 function useStream(){ // 10+ pictures per second: one MJPEG stream
- if(live&&every()>0&&every()<=0.1){ if(!streaming){streaming=true; img.src=B+'/stream.mjpg?t='+Date.now();} return true}
+ if(live&&!isSmart()&&every()>0&&every()<=0.1){ if(!streaming){streaming=true; img.src=B+'/stream.mjpg?t='+Date.now();} return true}
  if(streaming){streaming=false; img.removeAttribute('src')} return false}
 async function screenLoop(){ if(looping)return; looping=true;
  while(live){ if(useStream()){await new Promise(r=>setTimeout(r,500));continue}
+  if(isSmart()){try{await smartStep()}catch(e){await new Promise(r=>setTimeout(r,1000))}continue}
   try{
    const r=await fetch(B+'/shot.jpg?after='+(lastShot||0.001),{cache:'no-store'});
    if(r.status==401){location='/login';break}
@@ -924,13 +1039,13 @@ function send(c,args){ // fire-and-forget, keeps order on the PC
   body:JSON.stringify(Object.assign({cmd:c},args||{}))}).catch(()=>{})}
 function fsMsg(t,ms){const m=document.getElementById('fsmsg');m.textContent=t;m.style.display='block';
  clearTimeout(m._t);m._t=setTimeout(()=>m.style.display='none',ms||1500)}
-function every_set(v){document.getElementById('every').value=v;cmd('shot',{every:+v})}
+function every_set(v){document.getElementById('every').value=v;shotCmd(v)}
 async function fsOpen(){const fs=document.getElementById('fs');
  home=img.parentNode; document.getElementById('fswrap').prepend(img); fs.classList.add('on'); fsOn=true;
  document.getElementById('fsname').textContent=NAME+'  ';
- const e=document.getElementById('every'); if(+e.value>0.25){e.value='0.1'}
+ const e=document.getElementById('every'); if(every()>0.25||every()==0){e.value='0.1'}
  document.getElementById('fsevery').value=e.value;
- if(!live)await toggleLive(); else cmd('shot',{every:+e.value});
+ if(!live)await toggleLive(); else shotCmd(e.value);
  try{await fs.requestFullscreen({navigationUI:'hide'})}catch(_){}
  if(!S.keys_allowed)fsMsg('⌨ Remote keyboard is OFF on this PC - turn it on in KeyPresser → ☁ Connect → Allow remote keyboard',5000);
  else fsMsg('Turn on ⌨ Keyboard or 🖱 Mouse to control the PC',2500); fsPaint()}
@@ -1017,7 +1132,7 @@ img.addEventListener('contextmenu',e=>{if(fsOn)e.preventDefault()});
 document.getElementById('fswrap').addEventListener('wheel',e=>{if(!fsOn||!mouseOn)return;e.preventDefault();
  const p=pos(e)||{}; send('scroll',Object.assign({dy:e.deltaY>0?-3:3},p))},{passive:false});
 setInterval(()=>{if(!fsOn)return; const age=S.shot_time?Math.max(0,Date.now()/1000-S.shot_time):null;
- document.getElementById('fsinfo').textContent=(S.online?'':'offline · ')+(live?(streaming?S.fps:fps).toFixed(1)+' pictures/s':'')+(age!=null&&age>3?' · picture '+Math.round(age)+' s old':'');
+ document.getElementById('fsinfo').textContent=(S.online?'':'offline · ')+(live?(streaming?S.fps:fps).toFixed(1)+(isSmart()?' updates/s · ':' pictures/s · ')+(S.kbs||0)+' KB/s':'')+(age!=null&&age>3?' · picture '+Math.round(age)+' s old':'');
  const bar=document.getElementById('fsbar');},700);
 async function delPc(name){
  const code=prompt('Delete the PC "'+name+'"?\\n\\nIts token stops working at once - that PC can not connect any more '+

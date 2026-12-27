@@ -205,7 +205,7 @@ text-overflow:ellipsis;white-space:nowrap}
   <button class="hbtn" onclick="theme()" title="Light / dark">◐</button>
   <button class="hbtn" onclick="zoomMenu(event)" title="Text size">A<small>a</small></button>
   <button class="hbtn upd" id="updbtn" style="display:none" onclick="updDlg()">🆕 Update</button>
-  <button class="hbtn" onclick="menu(event,[['🗔 Classic window','classic'],['⌨ Touch keyboard','keyboard'],['⬆ Check for updates','check_update']])">⋯</button>
+  <button class="hbtn" onclick="moreMenu(event)">⋯</button>
 </header>
 <main>
   <section class="card list" id="timersview" style="display:none"><div class="timers" id="timers"></div></section>
@@ -272,6 +272,10 @@ function menu(ev,items){closeMenu();const m=document.createElement('div');m.clas
   setTimeout(()=>document.addEventListener('click',closeMenu,{once:true}),0)}
 function closeMenu(){const m=$('menu');if(m)m.remove()}
 function startStop(){cmd(S&&S.running?'stop':'start')}
+function moreMenu(ev){menu(ev,[['🗔 Classic window','classic'],['⌨ Touch keyboard','keyboard'],['⬆ Check for updates','check_update'],
+  [(S.autostart?'✔':'   ')+' 🚀 Start with Windows (hidden)','autostart',{on:!S.autostart}],
+  [(S.bg_close?'✔':'   ')+' 🌙 Keep running when I close the window','bg_close',{on:!S.bg_close}],
+  ['⏻ Quit KeyPresser','quit']])}
 const ZOOMS=[[0.75,'Very small'],[0.85,'Small'],[0.9,'Small+ (default)'],[1,'Normal'],[1.1,'Big'],[1.25,'Very big']];
 function zoomMenu(ev){closeMenu();const m=document.createElement('div');m.className='menu';m.id='menu';
   for(const [z,t] of ZOOMS){const b=document.createElement('button');
