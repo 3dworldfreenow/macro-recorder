@@ -6538,8 +6538,15 @@ class App:
         s = self._load_settings()
         self.mini_compact = bool(s.get("mini_compact", False))
         if not hasattr(self, "ui_mode"):
-            self.ui_mode = s.get("ui", "web")
+            # classic window first, unless you picked the new one yourself
+            self.ui_set = bool(s.get("ui_set"))
+            self.ui_mode = s.get("ui", "classic") if self.ui_set else "classic"
             self.web_geom = s.get("web_geom", "")
+            try:
+                self.web_zoom = max(0.7, min(1.6, float(s.get("web_zoom",
+                                                              0.9))))
+            except (TypeError, ValueError):
+                self.web_zoom = 0.9
         if s.get("gemini_key"):
             GEMINI["key"] = key_load(s.get("gemini_key"))
         if isinstance(s.get("remote"), dict) and not getattr(
@@ -6721,6 +6728,8 @@ class App:
                 "mini_compact": self.mini_compact,
                 "ui": getattr(self, "ui_mode", "web"),
                 "web_geom": getattr(self, "web_geom", ""),
+                "ui_set": getattr(self, "ui_set", False),
+                "web_zoom": getattr(self, "web_zoom", 0.9),
                 "gemini_key": key_save(GEMINI["key"]),
                 "remote": {"url": REMOTE["url"],
                            "token": key_save(REMOTE["token"]),
@@ -6838,6 +6847,7 @@ class App:
                            "connected": bool(r and r.connected),
                            "live": bool(r and r.live)},
                 "version": APP_VERSION,
+                "zoom": getattr(self, "web_zoom", 0.9),
                 "update": ({"build": self.update_avail.get("build"),
                             "notes": self.update_avail.get("notes", "")}
                            if self.update_avail else None),
@@ -7323,12 +7333,21 @@ class App:
         if n == "update_now":
             return self.do_update()
         if n == "classic":
-            self.root.deiconify()
+            self.use_classic()
             self.root.lift()
             return True, "Classic window opened"
+        if n == "web_zoom":
+            try:
+                self.web_zoom = max(0.7, min(1.6, float(c.get("value", 0.9))))
+            except (TypeError, ValueError):
+                return False, "bad size"
+            self._save_settings()
+            return True, f"Text size {round(self.web_zoom * 100)}%"
         return False, "unknown"
 
     def open_web(self, quiet=False):
+        if not quiet:
+            self.ui_set = True          # you picked the new window yourself
         if self.webui is None:
             self.webui = WebUI(self)
             self.log(f"webui {self.webui.url}")
@@ -7355,7 +7374,7 @@ class App:
         self.root.deiconify()
 
     def use_classic(self):
-        self.ui_mode = "classic"
+        self.ui_mode, self.ui_set = "classic", True
         self.web_on = False
         if self.webui:
             self.webui.close_window()

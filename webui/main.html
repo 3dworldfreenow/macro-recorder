@@ -22,13 +22,18 @@ background:var(--soft);color:var(--pri);font-weight:600;transition:transform .12
 background .2s,box-shadow .2s,opacity .2s}
 button:hover{background:var(--soft2)}button:active{transform:scale(.96)}
 button:disabled{opacity:.45;cursor:default;transform:none}
-.app{display:grid;grid-template-rows:auto 1fr auto;height:100vh}
+.app{display:grid;grid-template-rows:auto 1fr auto;height:calc(100vh / var(--z,1))}
 header{background:linear-gradient(100deg,#312e81,#4338ca 55%,#6d28d9);color:#fff;
 padding:10px 16px;display:flex;align-items:center;gap:10px;position:relative}
 header:after{content:"";position:absolute;left:0;right:0;bottom:-4px;height:4px;
 background:linear-gradient(90deg,#4f46e5,#7c3aed,#db2777,#f97316)}
 header .logo{font-weight:800;font-size:18px;letter-spacing:.2px;margin-right:4px}
 .hbtn{background:#ffffff1f;color:#fff;padding:8px 12px}
+header{position:sticky;top:0;z-index:20}
+.hbtn.hstart{font-weight:800;min-width:96px;box-shadow:0 2px 10px #0003}
+.hbtn.hstart.go{background:linear-gradient(135deg,#22c55e,#16a34a)}
+.hbtn.hstart.stop{background:linear-gradient(135deg,#f43f5e,#e11d48)}
+.hbtn.hpause{background:#f59e0b}
 .hbtn.upd{background:linear-gradient(135deg,#22c55e,#16a34a);font-weight:700;animation:pulse 2s infinite}
 @keyframes pulse{50%{box-shadow:0 0 0 6px #22c55e33}}
 .hbtn:hover{background:#ffffff33}.grow{flex:1}
@@ -191,11 +196,14 @@ text-overflow:ellipsis;white-space:nowrap}
   <select class="hsel" id="proj" title="Project"></select>
   <button class="hbtn" onclick="projectsDlg()" title="Projects">📁</button>
   <span class="seg" id="modeseg"><button id="m_seq" onclick="setMode('sequence')">▶ Sequences</button><button id="m_tim" onclick="setMode('timers')">⏱ Timers</button></span>
+  <button class="hbtn hstart go" id="hstart" onclick="startStop()" title="Start / Stop (F5)">▶ Start</button>
+  <button class="hbtn hpause" id="hpause" onclick="cmd('pause')" style="display:none" title="Pause / Resume">⏸</button>
   <span class="grow"></span>
   <button class="hbtn" onclick="varsDlg()">🏷 Vars</button>
   <button class="hbtn" onclick="scriptDlg()" title="Steps as text">📝</button>
   <button class="hbtn cloud" id="cloud" onclick="connectDlg()">☁</button>
   <button class="hbtn" onclick="theme()" title="Light / dark">◐</button>
+  <button class="hbtn" onclick="zoomMenu(event)" title="Text size">A<small>a</small></button>
   <button class="hbtn upd" id="updbtn" style="display:none" onclick="updDlg()">🆕 Update</button>
   <button class="hbtn" onclick="menu(event,[['🗔 Classic window','classic'],['⌨ Touch keyboard','keyboard'],['⬆ Check for updates','check_update']])">⋯</button>
 </header>
@@ -264,6 +272,21 @@ function menu(ev,items){closeMenu();const m=document.createElement('div');m.clas
   setTimeout(()=>document.addEventListener('click',closeMenu,{once:true}),0)}
 function closeMenu(){const m=$('menu');if(m)m.remove()}
 function startStop(){cmd(S&&S.running?'stop':'start')}
+const ZOOMS=[[0.75,'Very small'],[0.85,'Small'],[0.9,'Small+ (default)'],[1,'Normal'],[1.1,'Big'],[1.25,'Very big']];
+function zoomMenu(ev){closeMenu();const m=document.createElement('div');m.className='menu';m.id='menu';
+  for(const [z,t] of ZOOMS){const b=document.createElement('button');
+    b.textContent=(Math.abs((S.zoom||0.9)-z)<0.01?'✔ ':'   ')+t+' · '+Math.round(z*100)+'%';
+    b.onclick=()=>{closeMenu();applyZoom(z);cmd('web_zoom',{value:z})};m.appendChild(b)}
+  document.body.appendChild(m);const r=ev.target.getBoundingClientRect();
+  m.style.top=(r.bottom+6)+'px';m.style.left=Math.max(8,Math.min(r.left,innerWidth/(S.zoom||1)-m.offsetWidth-8))+'px';
+  setTimeout(()=>document.addEventListener('click',closeMenu,{once:true}),0)}
+let curZoom=null;
+function applyZoom(z){z=+z||0.9;if(z===curZoom)return;curZoom=z;const r=document.documentElement;r.style.zoom=z;r.style.setProperty('--z',z)}
+document.addEventListener('keydown',e=>{if(e.key=='F5'){e.preventDefault();startStop()}
+  if(e.ctrlKey&&(e.key=='='||e.key=='+'||e.key=='-')){e.preventDefault();
+    const i=ZOOMS.findIndex(x=>Math.abs(x[0]-(curZoom||0.9))<0.01);
+    const j=Math.max(0,Math.min(ZOOMS.length-1,(i<0?2:i)+(e.key=='-'?-1:1)));
+    applyZoom(ZOOMS[j][0]);cmd('web_zoom',{value:ZOOMS[j][0]})}});
 function loops(d){const v=Math.max(0,(+$('loops').value||0)+d);$('loops').value=v;setLoops(v)}
 function setLoops(v){cmd('set_loops',{value:String(Math.max(0,+v||0))})}
 function delay(d){const v=Math.max(0,(+$('delay').value||0)+d);$('delay').value=v;setDelay(v)}
@@ -327,6 +350,9 @@ function render(){
   if(tm){if(!META)meta().then(()=>{$('timers')._sig='';renderTimers()});else renderTimers()}
   // footer
   const sb=$('startbtn');sb.textContent=S.running?'⏹ Stop':'▶ Start';sb.className='big '+(S.running?'stop':'go');
+  applyZoom(S.zoom);
+  const hs=$('hstart');hs.textContent=S.running?'⏹ Stop':'▶ Start';hs.className='hbtn hstart '+(S.running?'stop':'go');
+  const hp=$('hpause');hp.style.display=S.running?'':'none';hp.textContent=S.paused?'▶':'⏸';hp.title=S.paused?'Resume':'Pause';
   $('pausebtn').style.display=S.running?'':'none';$('pausebtn').textContent=S.paused?'⏯ Resume':'⏸ Pause';
   $('dot').className='dot'+(S.running?(S.paused?' pau':' run'):'');
   $('st_a').textContent=S.status||'Ready';$('st_b').textContent=S.counts||'';
