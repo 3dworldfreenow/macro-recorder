@@ -1,0 +1,12 @@
+{"loops": 30, "steps": [
+ {"type": "group", "name": "G", "chance": 50, "times": 1, "tmin": 0, "tmax": 0, "amin": 0, "amax": 0,
+  "steps": [{"type": "key", "key": "Shift", "times": 1, "amin": 0, "amax": 0}]},
+ {"type": "if", "op": "🎲 chance %", "value": "30", "on_yes": "Continue", "on_no": "Continue", "amin": 0, "amax": 0},
+ {"type": "set", "var": "r", "op_set": "formula", "value": "rand(1, 6)", "amin": 0, "amax": 0},
+ {"type": "ai", "ai_src": "text", "ai_text": "Please pay the invoice today", "save_as": "reply", "min_words": 3,
+  "ready_mode": "only", "ready": [{"words": "meeting | call", "replies": ["M"]}, {"words": "bill | invoice", "replies": ["Thanks A", "Thanks B"]}],
+  "on_yes": "Continue", "on_no": "Stop", "amin": 0, "amax": 0},
+ {"type": "ai", "ai_src": "text", "ai_text": "Can we have a meeting", "save_as": "reply2", "min_words": 3,
+  "ready_mode": "fallback", "ready": [{"words": "meeting", "replies": ["Sure, send details"]}],
+  "on_yes": "Continue", "on_no": "Stop", "amin": 0, "amax": 0.05, "run": "once"}
+]}

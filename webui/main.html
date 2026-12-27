@@ -423,6 +423,13 @@ function DEF(t,M){return ({
  ai:{ai_src:'box',ai_text:'{read}',prompt:M.ai_prompt,min_words:10,save_as:'reply',model:M.ai_model,x:600,y:400,aw:600,ah:300,on_yes:'Continue',on_no:'Stop',amin:0,amax:1}
 })[t]}
 function V(id,k,v){const e=EDS[id];e.E[k]=v;e.dirty=true}
+function readyText(E){return (E.ready||[]).map(r=>r.words+' => '+(r.replies||[]).join(' || ')).concat((E.ready_default||[]).length?['* => '+E.ready_default.join(' || ')]:[]).join('\n')}
+function readyUI(id){const E=EDS[id].E;if(E.ready_text==null)E.ready_text=readyText(E);if(!E.ready_mode)E.ready_mode='fallback';
+ return sec('💬 Ready replies (by words in the mail)',chips(id,'ready_mode',[['fallback','Only if the AI fails'],['first','Ready replies first, else AI'],['only','Ready replies only (no AI)']])
+  +`<textarea class="in w" rows=5 style="width:100%" placeholder="invoice | bill => Thanks, got the invoice. || Received, thank you!&#10;* => Thank you for your email." oninput='V(${id},"ready_text",this.value)'>${esc(E.ready_text)}</textarea>`
+  +`<button class="mini" onclick="readyEx(${id})">＋ Example rules</button>`,
+  'One rule per line: <b>words => reply</b>. a | b = any of the words · || = more replies (one is picked at random) · <b>* =></b> = when no words match · {name} works · \\n = new line')}
+function readyEx(id){const E=EDS[id].E;E.ready_text=(E.ready_text?E.ready_text+'\n':'')+'invoice | payment | bill => Thank you, I have received it. I will check and get back to you soon. || Thanks for sending this, I will look at it today.\nmeeting | call | schedule => Thanks for reaching out. That time works for me, please send the details.\n* => Thank you for your email. I will reply to you soon.';EDS[id].dirty=true;R(id)}
 function N(id,k,v){V(id,k,v===''?'':(isNaN(+v)?v:+v))}
 function R(id){EDS[id].render()}
 function chips(id,k,opts,cb){const E=EDS[id].E;return `<div class="chips">${opts.map(o=>{const [v,t]=Array.isArray(o)?o:[o,o];
@@ -444,7 +451,7 @@ function boxUI(id,txt){const E=EDS[id].E;return `<div class="f"><button class="b
   ${F('Centre X / Y',num(id,'x')+num(id,'y'))}${F('Box W / H',num(id,'aw')+num(id,'ah'))}${txt?`<div class="hint">${txt}</div>`:''}`}
 function methodUI(id){return F('Read with',chips(id,'method',[['auto','Auto'],['uia','Windows text'],['ocr','OCR (picture)']]))}
 function timesUI(id){const E=EDS[id].E;return sec('🔁 Repeat',F('How many times',`<input class="in n" value="${esc(E.times_expr||E.times||1)}" oninput='V(${id},"times_expr",this.value);V(${id},"times",this.value)'>`)
-  +F('Gap between (s)',num(id,'tmin')+'–'+num(id,'tmax')),'A number, or a formula like n/10, round(N*40/100), min(n,50)')}
+  +F('Gap between (s)',num(id,'tmin')+'–'+num(id,'tmax')),'A number, or a formula like n/10, round(N*40/100), min(n,50), rand(1,5)')}
 function branchUI(id){const E=EDS[id].E,M=META;let h='';
   for(const [side,title] of [['yes',E.type=='find'?'✔ If found (after clicking)':E.type=='ai'?'✔ If the AI wrote a reply':'✔ If yes / true'],['no',E.type=='find'?'✖ If not found':E.type=='ai'?'✖ If it failed':'✖ If not']]){
     const a=E['on_'+side];const sp=E[side+'_set']||{};
@@ -513,17 +520,22 @@ const PANELS={
     +sec('🔁 Repeat for each value of a variable',selF(id,'foreach',M.vars,'(off)'),'Example: user = 0-10, then u/{user} in a link opens Gmail user 0…10')
     +sec('👥 Run for each account',(E.accounts||[]).map((a,k)=>`<div class="subst"><span class="d">${esc([a.browser,a.profile_name||a.profile_dir,a.gmail?('Gmail '+(String(a.gmail).includes('@')?a.gmail:'u/'+a.gmail)):''].filter(Boolean).join(' · ')||'(same as the link)')}</span><button class="mini" onclick="accDel(${id},${k})">🗑</button></div>`).join('')
       +`<div class="f"><button class="mini" onclick="accAll(${id},'Chrome')">＋ All Chrome profiles</button><button class="mini" onclick="accAll(${id},'Edge')">＋ All Edge profiles</button>
-        <button class="mini" onclick="accN(${id})">＋ Gmail u/0…u/N</button></div>`+((E.accounts||[]).length?tog(id,'acc_close','Close the browser window after each account'):''))},
+        <button class="mini" onclick="accN(${id})">＋ Gmail u/0…u/N</button></div>`+((E.accounts||[]).length?tog(id,'acc_close','Close the browser window after each account'):''))
+    +sec('🎲 Run only sometimes',F('Run it',num(id,'chance')+'% of the time')+chips(id,'chance',[['100','Always'],['70','70%'],['50','50%'],['30','30%']]),
+      'Example: Reply → AI → Paste → Send inside a group at 50% = it replies to about half of the mails (random). Else it skips to the next step.')},
  set:id=>{const E=EDS[id].E;return sec('🧮 Set a variable',F('Variable',`<input class="in" style="width:160px" list="dl_vars" value="${esc(E.var||'')}" oninput='V(${id},"var",this.value)'>`)
    +chips(id,'op_set',[['=','= Set to'],['+','➕ Add'],['-','➖ Subtract'],['formula','🧮 Formula']])+F('Value',inp(id,'value'))
    +`<div class="chips">${[['++ (add 1)','+','1'],['-- (minus 1)','-','1'],['+ loop','+','loop'],['= 0 reset','=','0']].map(([t,o,v])=>`<button class="chip mini" onclick='V(${id},"op_set","${o}");V(${id},"value","${v}");R(${id})'>${t}</button>`).join('')}</div>`
    +tog(id,'keep','Keep the new value after the run (saved)'),'Ready-made: {loop} loop number · {rep} repeat number in a group · {index} position in “repeat for each”')},
- if:id=>{const E=EDS[id].E,M=META;return sec('🔀 If',F('Variable',`<input class="in" style="width:160px" list="dl_vars" value="${esc(E.var||'')}" oninput='V(${id},"var",this.value)'>`)+chips(id,'op',M.if_ops)+F('Value',inp(id,'value','number, text or {other}')))+branchUI(id)},
+ if:id=>{const E=EDS[id].E,M=META;const ch=E.op=='🎲 chance %';
+   return sec('🔀 If',(ch?'':F('Variable',`<input class="in" style="width:160px" list="dl_vars" value="${esc(E.var||'')}" oninput='V(${id},"var",this.value)'>`))+chips(id,'op',M.if_ops)
+    +F(ch?'Yes … % of the time':'Value',inp(id,'value',ch?'50':'number, text or {other}')),ch?'🎲 Random: “yes” about this % of the time, else “no”.':'')+branchUI(id)},
  ai:id=>{const E=EDS[id].E,M=META;let src='';if(E.ai_src=='box')src=boxUI(id,'Draw the box around the mail text. It is read with OCR.');if(E.ai_src=='text')src=`<div class="f">${inp(id,'ai_text','{read}')}</div>`;
    return sec('🔑 Gemini key: '+(M.gemini?'<span style="color:var(--ok)">✔ saved</span>':'<span style="color:var(--bad)">✖ not set</span>'),`<button class="mini" onclick="gkey(${id})">🔑 Set Gemini key</button>`)
     +sec('1) What should the AI read?',chips(id,'ai_src',[['box','Screen box'],['whole','Whole screen'],['text','Text / variable']])+src)
     +sec('2) What should it write?',ta(id,'prompt')+`<div class="hint">{text} = what it read · {min} = the word count</div>`+F('At least',num(id,'min_words')+'words'))
-    +sec('3) Save the reply as',F('{ … }',inp(id,'save_as','reply','n'))+F('Model',inp(id,'model')+`<button class="mini" onclick="models(${id})">🔄 Load models</button>`),'Then a 📋 Paste step with {reply} types it.')+branchUI(id)}
+    +sec('3) Save the reply as',F('{ … }',inp(id,'save_as','reply','n'))+F('Model',inp(id,'model')+`<button class="mini" onclick="models(${id})">🔄 Load models</button>`),'Then a 📋 Paste step with {reply} types it.')
+    +readyUI(id)+branchUI(id)}
 };
 function subDesc(s){const t=TYPES.find(x=>x[0]==s.type);return (t?t[1]:s.type)+' '+(s.key||s.url||s.keyword||s.var||s.text||'')}
 function lprof(id,v){const [d,n]=v.split('|');V(id,'profile_dir',d||'');V(id,'profile_name',n||'')}

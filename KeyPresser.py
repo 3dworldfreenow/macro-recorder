@@ -400,18 +400,63 @@ def validate_step(st, depth=0):
         if not st.get("accounts"):
             st.pop("accounts", None)
             st.pop("acc_close", None)
+        ch = max(0.0, min(100.0, fnum(st.get("chance", 100), 100)))
+        if ch < 100:
+            st["chance"] = ch
+        else:
+            st.pop("chance", None)
     elif k == "set":
         if not VAR_RE.match(str(st.get("var", ""))):
             _bad("variable name: start with a letter (like user)")
         if st.get("op_set") == "formula":
             _formula_ok(st.get("value", ""), "Formula")
     elif k == "if":
-        if not VAR_RE.match(str(st.get("var", ""))):
+        if st.get("op") == IF_CHANCE:
+            v = fnum(st.get("value"), -1)
+            if not 0 <= v <= 100:
+                _bad("🎲 chance: write a number from 0 to 100")
+            st["value"] = fmt(v)
+            st.pop("var", None)
+        elif not VAR_RE.match(str(st.get("var", ""))):
             _bad("write the variable to check (like user)")
     elif k == "ai":
         if not VAR_RE.match(str(st.get("save_as", ""))):
             _bad("save the reply as: one word, like reply")
         st["min_words"] = max(1, int(fnum(st.get("min_words"), 10)))
+        if "ready_text" in st:                 # from the new window editor
+            try:
+                st["ready"], st["ready_default"] = ready_parse(
+                    st.pop("ready_text"))
+            except ValueError as e:
+                _bad(str(e))
+        rules = []
+        for r_ in st.get("ready") or []:
+            w = str((r_ or {}).get("words", "")).strip()
+            reps_ = [str(x).strip() for x in (r_ or {}).get("replies") or []
+                     if str(x).strip()]
+            if not w and not reps_:
+                continue
+            if not w:
+                _bad("ready replies: write the words to match for each "
+                     "rule")
+            if not reps_:
+                _bad(f"ready replies: add a reply for “{w}”")
+            rules.append({"words": w, "replies": reps_})
+        dflt = [str(x).strip() for x in st.get("ready_default") or []
+                if str(x).strip()]
+        if rules:
+            st["ready"] = rules
+        else:
+            st.pop("ready", None)
+        if dflt:
+            st["ready_default"] = dflt
+        else:
+            st.pop("ready_default", None)
+        if rules or dflt:
+            if st.get("ready_mode") not in READY_MODES:
+                st["ready_mode"] = "fallback"
+        else:
+            st.pop("ready_mode", None)
     if k in ("read", "find", "count", "if", "ai"):
         for side in ("yes", "no"):
             st[f"{side}_step"] = max(1, int(fnum(st.get(f"{side}_step"), 1)))
@@ -2680,7 +2725,11 @@ def fill_placeholders(paste, read_text, variables=None):
 # variables and small formulas, e.g. "n", "n/10", "min(n, 50)"
 # ---------------------------------------------------------------------
 FORMULA_FUNCS = {"min": min, "max": max, "round": round, "abs": abs,
-                 "floor": math.floor, "ceil": math.ceil}
+                 "floor": math.floor, "ceil": math.ceil,
+                 # rand(1, 100): a random whole number from 1 to 100
+                 "rand": lambda a, b=None: random.randint(
+                     *sorted((int(a), int(b))) if b is not None
+                     else (0, int(a)))}
 _FORMULA_NODES = (ast.Expression, ast.BinOp, ast.UnaryOp, ast.Constant,
                   ast.Name, ast.Load, ast.Call, ast.Add, ast.Sub, ast.Mult,
                   ast.Div, ast.FloorDiv, ast.Mod, ast.USub, ast.UAdd)
@@ -2830,7 +2879,62 @@ def number_from(st, text):
 
 ACTIONS = ["Continue", "Go to step", "Next loop", "Stop", "Next sequence",
            "Go to sequence", "Run sequence & return", "Open project"]
-IF_OPS = ["=", "≠", ">", "<", "≥", "≤", "contains"]
+IF_CHANCE = "🎲 chance %"
+IF_OPS = ["=", "≠", ">", "<", "≥", "≤", "contains", IF_CHANCE]
+READY_MODES = {"fallback": "Only if the AI fails",
+               "first": "Ready replies first, else the AI",
+               "only": "Ready replies only (no AI)"}
+
+
+def ready_text(st):
+    """Ready replies as editable text: one rule per line,
+    words => reply 1 || reply 2      (* => … is the default)"""
+    out = [f"{r_['words']} => " + " || ".join(r_.get("replies") or [])
+           for r_ in st.get("ready") or []]
+    if st.get("ready_default"):
+        out.append("* => " + " || ".join(st["ready_default"]))
+    return "\n".join(out)
+
+
+def ready_parse(text):
+    """The text above -> (rules, default). Raises ValueError."""
+    rules, dflt = [], []
+    for n, line in enumerate(str(text or "").splitlines(), 1):
+        line = line.strip()
+        if not line or line.startswith("#"):
+            continue
+        if "=>" not in line:
+            raise ValueError(f"ready replies line {n}: write  words => reply")
+        w, r_ = line.split("=>", 1)
+        reps_ = [x.strip().replace("\\n", "\n") for x in r_.split("||")
+                 if x.strip()]
+        if not reps_:
+            raise ValueError(f"ready replies line {n}: no reply after =>")
+        if w.strip() == "*":
+            dflt += reps_
+        elif not w.strip():
+            raise ValueError(f"ready replies line {n}: words before =>")
+        else:
+            rules.append({"words": w.strip(), "replies": reps_})
+    return rules, dflt
+
+
+def ready_pick(st, text):
+    """🤖 Ready replies: the first rule whose words are in the text wins
+    (a | b | c = any of them); a random one of its replies is used.
+    Returns (reply, why) or ("", "")."""
+    low = str(text or "").lower()
+    for r_ in st.get("ready") or []:
+        words = [w.strip().lower() for w in re.split(r"[|\n]",
+                                                     r_.get("words", ""))
+                 if w.strip()]
+        reps_ = [x for x in r_.get("replies") or [] if str(x).strip()]
+        if reps_ and any(w in low for w in words):
+            return random.choice(reps_), "ready reply: " + words[0]
+    dflt = [x for x in st.get("ready_default") or [] if str(x).strip()]
+    if dflt:
+        return random.choice(dflt), "ready reply: default"
+    return "", ""
 
 
 def if_check(left, op, right):
@@ -4798,6 +4902,25 @@ class StepDialog(Dialog):
                        "user 0, 1, 2 … 10.", size=10, bold=False,
                    fg="#555").pack(anchor="w", fill="x")
 
+        # --- 🎲 run only sometimes
+        self.g_chance = tk.StringVar(value=fmt(s.get("chance", 100)))
+        cb_ = tk.Frame(gp, bg="#fff7ed", padx=sz(10), pady=sz(8),
+                       highlightbackground="#fed7aa", highlightthickness=1)
+        cb_.pack(fill="x", pady=(10, 0))
+        cr_ = tk.Frame(cb_, bg=cb_["bg"])
+        cr_.pack(fill="x")
+        self.label(cr_, "🎲 Run this group  ").pack(side="left")
+        NumField(cr_, self.g_chance, step=5, minv=0, maxv=100, width=4
+                 ).pack(side="left")
+        self.label(cr_, " % of the time").pack(side="left")
+        for t_ in (100, 70, 50, 30):
+            soft_button(cr_, f"{t_}%", lambda v=t_: self.g_chance.set(v),
+                        size=10, padx=5, pady=2).pack(side="left", padx=2)
+        self.label(cb_, "Example: put Reply → AI → Paste → Send in this group "
+                        "with 50% - it replies to about half of the mails "
+                        "(random), else it skips to the next step.",
+                   size=10, bold=False, fg="#555").pack(anchor="w")
+
         # --- run for each account
         self.accounts = json.loads(json.dumps(s.get("accounts", [])))
         self.acc_close = tk.BooleanVar(value=bool(s.get("acc_close", False)))
@@ -4939,6 +5062,37 @@ class StepDialog(Dialog):
                  font=(FONT, sz(12)), **FIELD).pack(side="left", ipady=sz(4))
         soft_button(mo, "🔄 Load models", self.ai_pick_model, size=10,
                     padx=6, pady=3).pack(side="left", padx=(6, 0))
+        # --- 💬 ready replies
+        rb = tk.Frame(ap, bg="#eff6ff", padx=sz(10), pady=sz(8),
+                      highlightbackground="#bfdbfe", highlightthickness=1)
+        rb.pack(fill="x", pady=(10, 2))
+        self.label(rb, "💬 Ready replies (by words in the mail)",
+                   size=12).pack(anchor="w")
+        modes = list(READY_MODES.values())
+        self.ai_rmode = tk.StringVar(value=READY_MODES.get(
+            s.get("ready_mode", "fallback") if isai else "fallback",
+            modes[0]))
+        Choice(rb, self.ai_rmode, modes, cols=1, size=11).pack(fill="x",
+                                                               pady=(2, 4))
+        self.ai_ready = tk.Text(rb, height=5, width=44, wrap="word",
+                                font=(FONT, sz(11)), **FIELD)
+        self.ai_ready.pack(fill="x")
+        self.ai_ready.insert("1.0", ready_text(s) if isai else "")
+        self.label(rb, "One rule per line:   invoice | bill => Thanks, got "
+                       "the invoice. || Received, thank you!\n"
+                       "|| = more replies (one is picked at random) · "
+                       "* => … = when no words match · {name} works · "
+                       "\\n = new line", size=10, bold=False, fg="#555",
+                   justify="left").pack(anchor="w")
+        soft_button(rb, "＋ Example rules", lambda: self.ai_ready.insert(
+            "end", ("\n" if self.ai_ready.get("1.0", "end").strip() else "")
+            + "invoice | payment | bill => Thank you, I have received it. "
+              "I will check and get back to you soon. || Thanks for sending "
+              "this, I will look at it today.\n"
+              "meeting | call | schedule => Thanks for reaching out. That "
+              "time works for me, please send the details.\n"
+              "* => Thank you for your email. I will reply to you soon."),
+            size=10, padx=6, pady=3).pack(anchor="w", pady=(4, 0))
         soft_button(ap, "▶ Test now (reads the screen, asks Gemini)",
                     self.ai_test).pack(anchor="w", pady=(8, 2))
         self.ai_out = tk.Label(ap, text="", bg="#f8fafc", fg="#1e293b",
@@ -4973,7 +5127,7 @@ class StepDialog(Dialog):
                 self.i_var.set(r_)
         soft_button(ir, "🏷▾", _ipick, size=11, padx=6, pady=3
                     ).pack(side="left", padx=(4, 8))
-        Choice(ip, self.i_op, IF_OPS, cols=7, size=11).pack(fill="x",
+        Choice(ip, self.i_op, IF_OPS, cols=4, size=11).pack(fill="x",
                                                             pady=(2, 2))
         vr2 = tk.Frame(ip, bg=self.BG)
         vr2.pack(fill="x", pady=(2, 2))
@@ -4990,6 +5144,11 @@ class StepDialog(Dialog):
                    ).pack(anchor="w")
 
         def _ih(*a):
+            if self.i_op.get() == IF_CHANCE:
+                self.i_hint.config(text=f"🎲 Yes {self.i_val.get() or '?'}% "
+                                        f"of the time (random; the variable "
+                                        f"is not used)")
+                return
             self.i_hint.config(text=f"If  {self.i_var.get() or '?'}  "
                                     f"{self.i_op.get()}  "
                                     f"{self.i_val.get() or '?'}")
@@ -5307,10 +5466,28 @@ class StepDialog(Dialog):
                 "model": self.ai_model.get().strip() or AI_DEFAULT_MODEL,
                 "x": int(fnum(self.x.get())), "y": int(fnum(self.y.get())),
                 "aw": int(fnum(self.aw.get(), 600)),
-                "ah": int(fnum(self.ah.get(), 300))}
+                "ah": int(fnum(self.ah.get(), 300)),
+                **self._ai_ready()}
+
+    def _ai_ready(self):
+        rules, dflt = ready_parse(self.ai_ready.get("1.0", "end"))
+        if not rules and not dflt:
+            return {}
+        mode = {v: k for k, v in READY_MODES.items()}.get(
+            self.ai_rmode.get(), "fallback")
+        out = {"ready_mode": mode}
+        if rules:
+            out["ready"] = rules
+        if dflt:
+            out["ready_default"] = dflt
+        return out
 
     def ai_test(self):
-        st = self._ai_step()
+        try:
+            st = self._ai_step()
+        except ValueError as e:
+            messagebox.showerror("Ready replies", str(e), parent=self)
+            return
         self.ai_out.pack(fill="x", pady=(2, 4))
         self.ai_out.config(text="⏳ Reading the screen and asking Gemini…",
                            fg="#555")
@@ -5319,16 +5496,24 @@ class StepDialog(Dialog):
         time.sleep(0.4)
 
         def work():
+            text, ready_ = "", ""
             try:
                 text = ai_source_text(st, APP_VARS)
-                rep_ = ai_reply(text, st["prompt"], st["min_words"],
-                                st["model"])
-                msg = (f"✔ Read {len(text.split())} words.\n\n🤖 "
-                       f"{{{st['save_as']}}} = {rep_}\n\n"
-                       f"({len(rep_.split())} words)")
+                if st.get("ready") or st.get("ready_default"):
+                    r_, why_ = ready_pick(st, text)
+                    ready_ = (f"\n\n💬 {why_}: {r_}" if r_ else
+                              "\n\n💬 no ready reply matches this text")
+                if st.get("ready_mode") == "only":
+                    msg = f"✔ Read {len(text.split())} words.{ready_}"
+                else:
+                    rep_ = ai_reply(text, st["prompt"], st["min_words"],
+                                    st["model"])
+                    msg = (f"✔ Read {len(text.split())} words.\n\n🤖 "
+                           f"{{{st['save_as']}}} = {rep_}\n\n"
+                           f"({len(rep_.split())} words){ready_}")
                 col = "#1e293b"
             except Exception as e:
-                msg, col = f"✖ {e}", RED
+                msg, col = f"✖ {e}{ready_}", RED
             self.after(0, lambda: (self.deiconify(), self.ai_out.config(
                 text=msg, fg=col)))
         threading.Thread(target=work, daemon=True).start()
@@ -5726,6 +5911,9 @@ class StepDialog(Dialog):
             st["steps"] = self.g_steps
             if self.foreach.get():
                 st["foreach"] = self.foreach.get()
+            gch_ = max(0, min(100, fnum(self.g_chance.get(), 100)))
+            if gch_ < 100:
+                st["chance"] = gch_
             if self.accounts:
                 st["accounts"] = self.accounts
                 st["acc_close"] = self.acc_close.get()
@@ -5904,7 +6092,11 @@ class StepDialog(Dialog):
             st["url"] = url
             st.update(self.browser_opts())
         if k == "ai":
-            st.update(self._ai_step())
+            try:
+                st.update(self._ai_step())
+            except ValueError as e:
+                messagebox.showerror("Step", str(e), parent=self)
+                return
             if not VAR_RE.match(st["save_as"]):
                 messagebox.showerror("Step", "Save as: a name like reply",
                                      parent=self)
@@ -5916,7 +6108,15 @@ class StepDialog(Dialog):
                       yes_seq=self.yes_seq.get(), no_seq=self.no_seq.get())
         if k == "if":
             nm_ = self.i_var.get().strip()
-            if not VAR_RE.match(nm_):
+            if self.i_op.get() == IF_CHANCE:
+                v_ = fnum(self.i_val.get(), -1)
+                if not 0 <= v_ <= 100:
+                    messagebox.showerror("Step", "🎲 chance: write a number "
+                                         "from 0 to 100 in value",
+                                         parent=self)
+                    return
+                nm_ = nm_ or "chance"
+            elif not VAR_RE.match(nm_):
                 messagebox.showerror("Step", "Write the variable name to "
                                      "check (like user)", parent=self)
                 return
@@ -6663,10 +6863,22 @@ def describe(st):
     elif t == "ai":
         src = {"whole": "whole screen", "text": st.get("ai_text", "")}.get(
             st.get("ai_src"), "screen box")
-        return (f"🤖 AI reply from {src} → {{{st.get('save_as', 'reply')}}}"
-                f" (≥{st.get('min_words', 10)} words) → ✔ "
-                f"{action_text(st, True)} / ✖ {action_text(st, False)}")
+        rm = st.get("ready_mode") if (st.get("ready") or
+                                      st.get("ready_default")) else None
+        n_ = len(st.get("ready") or [])
+        how = {"only": f"💬 ready replies ({n_} rules) from {src}",
+               "first": f"💬 ready replies ({n_}) or AI from {src}",
+               "fallback": f"AI reply from {src} (💬 {n_} ready if it "
+                           f"fails)"}.get(rm, f"AI reply from {src}")
+        return (f"🤖 {how} → {{{st.get('save_as', 'reply')}}}"
+                + ("" if rm == "only" else
+                   f" (≥{st.get('min_words', 10)} words)")
+                + f" → ✔ {action_text(st, True)} / ✖ "
+                f"{action_text(st, False)}")
     elif t == "if":
+        if st.get("op") == IF_CHANCE:
+            return (f"🔀 If 🎲 {st.get('value', '50')}% chance  → ✔ "
+                    f"{action_text(st, True)} / ✖ {action_text(st, False)}")
         return (f"🔀 If {st.get('var', '?')} {st.get('op', '=')} "
                 f"{st.get('value', '')}  → ✔ {action_text(st, True)} / "
                 f"✖ {action_text(st, False)}")
@@ -6708,6 +6920,9 @@ def describe(st):
             d += f"  · 🔁 for each {st['foreach']}"
         if st.get("accounts"):
             d += f"  · 👥 for each of {len(st['accounts'])} accounts"
+        ch_ = fnum(st.get("chance", 100), 100)
+        if ch_ < 100:
+            d += f"  · 🎲 runs {fmt(ch_)}% of the time"
     elif t == "paste":
         if st.get("source") == "ocr":
             d = (f"📋 Paste by reading ({st.get('x')}, {st.get('y')}): "
@@ -9932,6 +10147,13 @@ class App:
                                   f" {k + 2} of {times}")
             elif t == "group":
                 accs = st.get("accounts") or [None]
+                gch = fnum(st.get("chance", 100), 100)
+                if gch < 100 and random.uniform(0, 100) >= gch:
+                    accs = []                         # 🎲 not this time
+                    self.log(f"seq {loop} {sid} group skip {fmt(gch)}")
+                    self.q.put(("status", f"{label} · 🎲 group skipped "
+                                          f"this time ({fmt(gch)}% chance) "
+                                          f"→ next step"))
                 prev_acct = ctx.get("acct")
                 for ai, acc in enumerate(accs):
                     if self.stop.is_set() or sig:
@@ -10100,9 +10322,12 @@ class App:
                 if ret:
                     return ret
             elif t == "ai":
-                self.q.put(("status", f"{label} · 🤖 reading & asking "
-                                      f"Gemini…"))
-                out, err = "", ""
+                rmode = st.get("ready_mode", "fallback") if (
+                    st.get("ready") or st.get("ready_default")) else None
+                self.q.put(("status", f"{label} · 🤖 reading"
+                                      + ("" if rmode == "only" else
+                                         " & asking Gemini") + "…"))
+                out, err, how, text = "", "", "Gemini", None
                 try:
                     if st.get("ai_src", "box") != "text":
                         self.q.put(("mini_hide", None))
@@ -10113,24 +10338,36 @@ class App:
                         if st.get("ai_src", "box") != "text":
                             self.q.put(("mini_show", None))
                     self.gate()
-                    out = ai_reply(text, st.get("prompt"),
-                                   int(fnum(st.get("min_words", 10), 10)),
-                                   st.get("model"))
+                    if rmode in ("first", "only"):
+                        out, how = ready_pick(st, text)
+                        if not out and rmode == "only":
+                            err = "no ready reply matched"
+                    if not out and rmode != "only":
+                        how = "Gemini"
+                        out = ai_reply(text, st.get("prompt"),
+                                       int(fnum(st.get("min_words", 10), 10)),
+                                       st.get("model"))
                 except Exception as e:
                     err = str(e)
+                if not out and rmode == "fallback" and text is not None:
+                    out, how = ready_pick(st, text)       # AI failed
+                    if out:
+                        self.log(f"seq {loop} {sid} ai failed ({err}) - "
+                                 f"using {how}")
                 ok = bool(out)
                 nm_ = st.get("save_as", "reply")
                 if ok:
                     ctx["vars"][nm_] = out
                     ctx["raw"][nm_] = out
                     self.log(f"seq {loop} {sid} ai ok {nm_} "
-                             f"{len(out.split())} words")
+                             f"{len(out.split())} words ({how})")
                 else:
                     self.log(f"seq {loop} {sid} ai fail {err}")
                 self.q.put(("live", {"vars": dict(ctx["vars"])}))
                 self.q.put(("read", {
-                    "text": (f"🤖 {out[:120]}" if ok else f"✖ {err}"),
-                    "src": "Gemini", "ok": ok,
+                    "text": (f"{'🤖' if how == 'Gemini' else '💬'} "
+                             f"{out[:120]}" if ok else f"✖ {err}"),
+                    "src": how if ok else "Gemini", "ok": ok,
                     "rule": f"AI → {{{nm_}}}", "final": True,
                     "action": action_text(st, ok)}))
                 self.q.put(("status", f"{label} · "
@@ -10143,7 +10380,12 @@ class App:
             elif t == "if":
                 nm_ = st.get("var", "")
                 cur_v = ctx["vars"].get(nm_, "")
-                ok = if_check(cur_v, st.get("op", "="), st.get("value", ""))
+                if st.get("op") == IF_CHANCE:            # 🎲 random yes/no
+                    ok = random.uniform(0, 100) < fnum(st.get("value"), 50)
+                    nm_, cur_v = "🎲", f"{st.get('value')}%"
+                else:
+                    ok = if_check(cur_v, st.get("op", "="),
+                                  st.get("value", ""))
                 self.log(f"seq {loop} {sid} if {nm_}={fmt(cur_v) if cur_v != '' else ''} "
                          f"{st.get('op')} {st.get('value')} "
                          f"{'yes' if ok else 'no'}")

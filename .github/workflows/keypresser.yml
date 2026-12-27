@@ -200,6 +200,24 @@ jobs:
           if ($order -ne "Home,End,End,End") { throw "once step should run only in loop 1" }
           "ONCE/EVERY TEST PASSED"
 
+      - name: Test 🎲 group chance, If chance, rand() and 💬 ready replies
+        shell: pwsh
+        run: |
+          $a = "--mode sequence --seq-file tests\seq_chance.json --start --no-settings --delay 1 --quit-when-done --log $pwd\seqchance_log.txt"
+          Start-Process dist\KeyPresser\KeyPresser.exe -ArgumentList $a -PassThru | Wait-Process -Timeout 120 -ErrorAction SilentlyContinue
+          $log = @(Get-Content seqchance_log.txt -Encoding utf8)
+          $log | Select-Object -First 14
+          $skip = @($log | Select-String "group skip").Count
+          $ran = @($log | Select-String " group 1/1").Count
+          $yes = @($log | Select-String " if .* yes$").Count
+          $no = @($log | Select-String " if .* no$").Count
+          "group: ran $ran, skipped $skip (50%) · if 30%: yes $yes, no $no"
+          if ($skip + $ran -ne 30 -or $skip -lt 5 -or $ran -lt 5) { throw "group 50% chance looks wrong" }
+          if ($yes + $no -ne 30 -or $yes -lt 1 -or $yes -gt 20) { throw "If 30% chance looks wrong" }
+          if (-not ($log | Select-String "ai ok reply .*ready reply: bill")) { throw "ready reply (only) did not match 'bill | invoice'" }
+          if (-not ($log | Select-String "using ready reply: meeting")) { throw "ready reply fallback did not run when the AI failed" }
+          "CHANCE + READY REPLIES TEST PASSED"
+
       - name: Test multiple sequences (select "Beta" by name)
         shell: pwsh
         run: |

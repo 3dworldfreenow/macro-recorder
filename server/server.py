@@ -1741,7 +1741,16 @@ async function tick(){if(!NAME)return;try{S=Object.assign(S,await jget(B+'/state
 // ================================================== 🧩 Steps view
 let VIEW='json', P=null, SQ=0, OPEN={}, syncT=null;
 const ACTS=["Continue","Go to step","Next loop","Stop","Next sequence","Go to sequence","Run sequence & return","Open project"];
-const IFOPS=["=","≠",">","<","≥","≤","contains"];
+const IFOPS=["=","≠",">","<","≥","≤","contains","🎲 chance %"];
+function readyText(st){return (st.ready||[]).map(r=>r.words+' => '+(r.replies||[]).join(' || ')).concat((st.ready_default||[]).length?['* => '+st.ready_default.join(' || ')]:[]).join('\n')}
+function readyParse(t){const R=[],D=[];String(t||'').split('\n').forEach((l,n)=>{l=l.trim();if(!l||l[0]=='#')return;
+ const i=l.indexOf('=>');if(i<0)throw new Error('ready replies line '+(n+1)+': write  words => reply');
+ const w=l.slice(0,i).trim(),rs=l.slice(i+2).split('||').map(x=>x.trim()).filter(Boolean);
+ if(!rs.length)throw new Error('ready replies line '+(n+1)+': no reply after =>');
+ if(w=='*')D.push(...rs);else if(!w)throw new Error('ready replies line '+(n+1)+': words before =>');else R.push({words:w,replies:rs})});return [R,D]}
+function readyV(path,ta){const st=stepAt(path);let r;try{r=readyParse(ta.value);ta.style.borderColor=''}catch(e){ta.style.borderColor='#e11d48';ta.title=e.message;return}
+ const [R,D]=r;if(R.length)st.ready=R;else delete st.ready;if(D.length)st.ready_default=D;else delete st.ready_default;
+ if(R.length||D.length)st.ready_mode=st.ready_mode||'fallback';else delete st.ready_mode;sync()}
 const TYPES=[['click','🖱 Click'],['key','⌨ Key'],['link','🔗 Link'],['wait','⏱ Wait'],['read','🔍 Read'],['find','🎯 Find & click'],
  ['count','🔢 Count'],['paste','📋 Paste'],['group','🗂 Group'],['set','🧮 Set var'],['if','🔀 If var'],['ai','🤖 AI reply']];
 function DEF(t){return JSON.parse(JSON.stringify(({
@@ -1800,10 +1809,11 @@ function desc(st){const t=st.type,br=()=>' → ✔ '+actT(st,true)+' / ✖ '+act
    ({step:` · run step ${st.use_step||1} × ${st.use_n||nm}`,seq:` · run “${st.use_seq||'?'}” × ${st.use_n||nm}`}[st.use]||'')+
    ((st.op||'any')=='any'?'':` · if ${nm} ${st.op} ${fmt(st.num||0)}`)+br()}
  else if(t=='paste'){d=st.source=='ocr'?`📋 Paste by reading: ${(st.pairs||[]).length} pair(s)`:'📋 Paste “'+String(st.text||'').replace(/\n/g,' ⏎ ').slice(0,50)+'”';if(st.enter)d+=' + Enter';return d}
- else if(t=='group'){const n=(st.steps||[]).length;d=`🗂 Group (${n} sub-step${n==1?'':'s'})`;if(st.foreach)d+=' · 🔁 for each '+st.foreach;if(st.accounts&&st.accounts.length)d+=' · 👥 '+st.accounts.length+' accounts'}
+ else if(t=='group'){const n=(st.steps||[]).length;d=`🗂 Group (${n} sub-step${n==1?'':'s'})`;if(st.foreach)d+=' · 🔁 for each '+st.foreach;if(st.accounts&&st.accounts.length)d+=' · 👥 '+st.accounts.length+' accounts';if(st.chance!=null&&+st.chance<100)d+=' · 🎲 runs '+fmt(st.chance)+'% of the time'}
  else if(t=='set'){const o=st.op_set||'=';d='🧮 '+(o=='formula'?st.var+' = '+st.value:setT2({var:st.var,op:o,value:st.value}));if(st.keep)d+=' (kept)';return d}
- else if(t=='if')return `🔀 If ${st.var||'?'} ${st.op||'='} ${st.value||''}`+br();
- else if(t=='ai')return '🤖 AI reply from '+({whole:'whole screen',text:st.ai_text||''}[st.ai_src]||'screen box')+` → {${st.save_as||'reply'}} (≥${st.min_words||10} words)`+br();
+ else if(t=='if')return (st.op=='🎲 chance %'?`🔀 If 🎲 ${st.value||50}% chance`:`🔀 If ${st.var||'?'} ${st.op||'='} ${st.value||''}`)+br();
+ else if(t=='ai'){const src=({whole:'whole screen',text:st.ai_text||''}[st.ai_src]||'screen box'),n=(st.ready||[]).length,rm=(n||(st.ready_default||[]).length)?(st.ready_mode||'fallback'):'';
+  return '🤖 '+({only:`💬 ready replies (${n} rules) from `,first:`💬 ready replies (${n}) or AI from `,fallback:'AI reply from '}[rm]||'AI reply from ')+src+(rm=='fallback'?` (💬 ${n} ready if it fails)`:'')+` → {${st.save_as||'reply'}}`+br()}
  else return '❓ '+t;
  const n=st.times_expr||st.times||1;if(['click','key','group'].includes(t)&&(st.times_expr||n>1))d+=` × ${n}`;return d}
 // ---- switch views / sync with the JSON
@@ -1909,11 +1919,15 @@ function form(path){const st=stepAt(path),t=st.type;let h='';
    +`<button onclick='pairAdd(${pj(path)})'>＋ Add pair</button>`}else src=fA(path,'text','Text to paste','{reply} {user} {read} work here');
   h+=sec('📋 Paste',row(fS(path,'source','What',[['fixed','Fixed text'],['ocr','Pick by reading the screen']],'fixed'),fS(path,'how','How',[['paste','Paste'],['type','Type letters']],'paste'),fC(path,'enter','Press Enter after'),fC(path,'click_first','Click a spot first'),st.click_first?fN(path,'cx','X')+fN(path,'cy','Y'):'')+src)}
  if(t=='group')h+=sec('🗂 Group',row(fT(path,'times_expr','Times (number or formula)',String(st.times||1)),fN(path,'tmin','gap from',60),fN(path,'tmax','to',60),fT(path,'foreach','🔁 Repeat for each value of variable','(off) e.g. user'))
+   +row(fN(path,'chance','🎲 Run it … % of the time (100 = always)',80))
    +((st.accounts||[]).length?`<div class=muted>👥 Runs for each of ${st.accounts.length} accounts (change the list in the app)</div>`:''));
  if(t=='set')h+=sec('🧮 Set a variable',row(fT(path,'var','Variable','user'),fS(path,'op_set','How',[['=','= Set to'],['+','➕ Add'],['-','➖ Subtract'],['formula','🧮 Formula']],'+'),fT(path,'value','Value','1'),fC(path,'keep','Keep it (save for next time)')));
- if(t=='if')h+=sec('🔀 If a variable',row(fT(path,'var','Variable','user'),fS(path,'op','is',IFOPS,'='),fT(path,'value','Value','10'),))+branch(path);
+ if(t=='if')h+=sec('🔀 If a variable',row(st.op=='🎲 chance %'?'':fT(path,'var','Variable','user'),fS(path,'op','is',IFOPS,'='),fT(path,'value',st.op=='🎲 chance %'?'Yes … % of the time':'Value',st.op=='🎲 chance %'?'50':'10'),))+branch(path);
  if(t=='ai'){h+=sec('🤖 AI reply',row(fS(path,'ai_src','Read from',[['box','Screen box'],['whole','Whole screen'],['text','Text / variable']],'box'),st.ai_src=='text'?fT(path,'ai_text','Text','{read}',1):'',fN(path,'min_words','At least words',70),fT(path,'save_as','Save the reply as','reply'),fT(path,'model','Model','(default)'))
-   +(st.ai_src=='box'?row(fN(path,'x','Box X'),fN(path,'y','Y'),fN(path,'aw','Width'),fN(path,'ah','Height')):'')+fA(path,'prompt','Instructions for the AI (empty = the default one)'))+branch(path)}
+   +(st.ai_src=='box'?row(fN(path,'x','Box X'),fN(path,'y','Y'),fN(path,'aw','Width'),fN(path,'ah','Height')):'')+fA(path,'prompt','Instructions for the AI (empty = the default one)'))
+   +sec('💬 Ready replies (by words in the mail)',row(fS(path,'ready_mode','Use them',[['fallback','Only if the AI fails'],['first','Ready replies first, else AI'],['only','Ready replies only (no AI)']],'fallback'))
+    +`<label class="sf full"><span>One rule per line: <b>words => reply</b> · a | b = any word · || = more replies (random) · <b>* =></b> = when nothing matches · {name} works</span>
+    <textarea rows=5 placeholder="invoice | bill => Thanks, got the invoice. || Received, thank you!&#10;* => Thank you for your email." oninput='readyV(${pj(path)},this)'>${A(readyText(st))}</textarea></label>`)+branch(path)}
  h+=`<details class=raw><summary>{ } This step as JSON (any field)</summary><textarea rows=6 onchange='rawV(${pj(path)},this)'>${A(JSON.stringify(Object.fromEntries(Object.entries(st).filter(([k])=>k!='steps')),null,1))}</textarea>
   <div class=muted>Change it and click outside the box. Sub-steps are kept.</div></details>`;
  return `<div class=sform>${h}</div>`}
@@ -1930,7 +1944,8 @@ function problems(){const out=[];if(!isProject(P))return out;
   if(t=='find'&&!String(st.keyword||'').trim())w('type the word to find');
   if(t=='count'&&st.by!='read'&&!String(st.keyword||'').trim())w('type the word to count');
   if(['count','ai'].includes(t)&&!/^[A-Za-z_]\w*$/.test(st.save_as||''))w('“save as” must be one word, like count');
-  if(['set','if'].includes(t)&&!/^[A-Za-z_]\w*$/.test(st.var||''))w('the variable must be one word, like user');
+  if((t=='set'||(t=='if'&&st.op!='🎲 chance %'))&&!/^[A-Za-z_]\w*$/.test(st.var||''))w('the variable must be one word, like user');
+  if(t=='if'&&st.op=='🎲 chance %'&&!(+st.value>=0&&+st.value<=100&&String(st.value).trim()!==''))w('🎲 chance: write a number from 0 to 100');
   if(t=='link'&&!String(st.url||'').trim())w('the link is empty');
   if(t=='key'&&!String(st.key||'').trim())w('choose a key');
   if(t=='group'){if(!(st.steps||[]).length)w('the group has no sub-steps');else walk(st.steps,n+'.')}
