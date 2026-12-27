@@ -72,6 +72,12 @@ The ☁ button turns green **☁ ✔** when connected, red **⚡ LIVE** when som
   that PC in a code editor (find / replace, go to line, copy all, format, check
   JSON, download, open a file from your computer). 💾 Save to PC checks the JSON,
   keeps the old file as `.bak`, and restarts KeyPresser if that file is in use.
+- **📚 Library** (home page): JSON files kept on the server. ⬆ Upload several
+  at once, ➕ New, edit, then **📤 Send to PCs** - tick one or many PCs and put
+  it there as a project (`projects/<name>.json`) or as `keypresser_settings.json`
+  (each PC keeps its own server connection and Gemini key). Offline PCs get it
+  when they come online. On a PC's 📝 Files page, **📚 Copy to library** keeps a
+  copy of that PC's file, and ➕ New makes a new project right on that PC.
 - **⬆ Update app:** the PC downloads the newest KeyPresser and restarts.
 - **⬆ Update server** (home page, top right - shows when GitHub has a newer
   server.py): downloads it, checks it, keeps the old one as `data/server.py.bak`

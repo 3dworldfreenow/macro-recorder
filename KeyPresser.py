@@ -7577,6 +7577,20 @@ class App:
                 return False, f"not valid JSON: {e}"
             if not isinstance(data, dict):
                 return False, "the file must be a JSON object { … }"
+            is_settings = os.path.normcase(os.path.abspath(path)) == \
+                os.path.normcase(os.path.abspath(SETTINGS_FILE))
+            if is_settings:
+                # settings may come from another PC: keep THIS PC's server
+                # connection and Gemini key (they only work on this PC)
+                mine = self._state()
+                data["remote"] = mine["remote"]
+                data["gemini_key"] = mine["gemini_key"]
+                text = json.dumps(data, indent=1, ensure_ascii=False)
+            elif rel.startswith("projects/"):
+                if not isinstance(data.get("seqs"), list):
+                    return False, ("this is not a KeyPresser project "
+                                   "(no \"seqs\" list)")
+                data.setdefault("keypresser_project", 1)
             cur = os.path.normcase(os.path.abspath(path)) in (
                 os.path.normcase(os.path.abspath(SETTINGS_FILE)),
                 os.path.normcase(os.path.abspath(project_path(self.project))))
@@ -7592,7 +7606,9 @@ class App:
                 self.no_save = True
                 self.root.after(400, lambda: self._restart_app(False))
                 return True, "saved - KeyPresser restarts to load it"
-            return True, "saved"
+            self._plist_t = 0                    # show a new project at once
+            return True, ("saved - new project “" + rel[9:-5] + "”"
+                          if not os.path.exists(path + ".bak") else "saved")
         return False, "unknown command"
 
     def _restart_app(self, was_running):

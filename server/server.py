@@ -12,6 +12,7 @@ Data is kept in the folder  data/  next to this file (JSON files).
 import argparse
 import hmac
 import json
+import re
 import os
 import secrets
 import threading
@@ -280,6 +281,116 @@ def ui_file(name):
         return jsonify(f or {})
 
 
+LIB_DIR = os.path.join(DATA, "library")
+PATH_RE = re.compile(r"^(keypresser_settings\.json|projects/[^/\\:*?\"<>|]{1,80}"
+                     r"\.json)$")
+
+
+def lib_path(name):
+    """A file in the server's library (data/library/<name>.json)."""
+    n = str(name or "").strip()
+    if not n.lower().endswith(".json"):
+        n += ".json"
+    if not re.match(r"^[^/\\:*?\"<>|]{1,90}\.json$", n, re.I) or \
+            n.startswith(".") or ".." in n:
+        abort(400, "bad file name")
+    return os.path.join(LIB_DIR, n), n
+
+
+def check_json(text):
+    if not isinstance(text, str) or len(text) > 5_000_000:
+        abort(400, "the file is missing or too big")
+    try:
+        v = json.loads(text)
+    except ValueError as e:
+        abort(400, f"not valid JSON: {e}")
+    if not isinstance(v, dict):
+        abort(400, "the file must be a JSON object { … }")
+    return v
+
+
+@app.errorhandler(400)
+def bad_request(e):
+    return jsonify(error=getattr(e, "description", "bad request")), 400
+
+
+@app.get("/library")
+@login_required
+def library_page():
+    return render_template_string(FILES_HTML, name="")
+
+
+@app.get("/ui/library")
+@login_required
+def ui_library():
+    os.makedirs(LIB_DIR, exist_ok=True)
+    out = []
+    for n in sorted(os.listdir(LIB_DIR), key=str.lower):
+        f = os.path.join(LIB_DIR, n)
+        if n.lower().endswith(".json") and os.path.isfile(f):
+            out.append({"name": n, "size": os.path.getsize(f),
+                        "time": os.path.getmtime(f)})
+    r = jsonify(out)
+    r.headers["Cache-Control"] = "no-store"
+    return r
+
+
+@app.route("/ui/library/file", methods=["GET", "POST", "DELETE"])
+@login_required
+def ui_library_file():
+    if request.method == "POST":
+        d = request.get_json(silent=True) or {}
+        path, n = lib_path(d.get("name"))
+        check_json(d.get("text"))
+        os.makedirs(LIB_DIR, exist_ok=True)
+        tmp = path + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as f:
+            f.write(d["text"])
+        os.replace(tmp, path)
+        return jsonify(ok=True, name=n)
+    path, n = lib_path(request.args.get("name"))
+    if not os.path.isfile(path):
+        return jsonify(error="not in the library"), 404
+    if request.method == "DELETE":
+        os.remove(path)
+        return jsonify(ok=True)
+    with open(path, encoding="utf-8") as f:
+        r = jsonify(name=n, text=f.read(), time=os.path.getmtime(path))
+    r.headers["Cache-Control"] = "no-store"
+    return r
+
+
+@app.post("/ui/send")
+@login_required
+def ui_send():
+    """Send one file to many PCs (each gets its own put_file command)."""
+    d = request.get_json(silent=True) or {}
+    path, text = str(d.get("path", "")), d.get("text")
+    if not PATH_RE.match(path):
+        abort(400, "the PC file must be keypresser_settings.json or "
+                   "projects/<name>.json")
+    v = check_json(text)
+    if path.startswith("projects/") and not isinstance(v.get("seqs"), list):
+        abort(400, "this is not a KeyPresser project (no \"seqs\" list) - "
+                   "send it as settings instead?")
+    names = [str(n) for n in (d.get("pcs") or [])]
+    for n in names:
+        pc_by_name(n)
+    ids = {}
+    with LOCK:
+        for n in names:
+            st = pc_state(n)
+            cid = st["next_id"]
+            st["next_id"] += 1
+            st["queue"].append({"id": cid, "cmd": "put_file", "path": path,
+                                "text": text, "force": bool(d.get("force"))})
+            st["quick_until"] = time.time() + 60          # deliver it fast
+            add_log(st, f"→ put_file {path} (sent from the editor)")
+            st["cond"].notify_all()
+            ids[n] = cid
+    return jsonify(ok=True, ids=ids)
+
+
 @app.get("/pc/<name>/files")
 @login_required
 def files_page(name):
@@ -546,6 +657,7 @@ content="width=device-width,initial-scale=1"><title>KeyPresser PCs</title>
 .pc{cursor:pointer}.pc h3{margin:0 0 6px}</style></head><body>
 <header><b>⌨ KeyPresser</b><span style="flex:1"></span>
 <span id=srv class=muted style="color:#c7d2fe;font-size:12px"></span>
+<a href=/library style="background:#ffffff1f;padding:7px 10px;border-radius:10px">📚 Library</a>
 <button id=srvup style="display:none;background:linear-gradient(135deg,#22c55e,#16a34a);color:#fff" onclick="srvUpdate()">⬆ Update server</button>
 <a href=/logout>Logout</a></header>
 <div class=bar></div><main>
@@ -892,7 +1004,7 @@ paint(); tick(); setInterval(tick,1000);
 
 
 FILES_HTML = r"""<!doctype html><html><head><meta name=viewport
-content="width=device-width,initial-scale=1"><title>{{name}} - files</title>
+content="width=device-width,initial-scale=1"><title>{{name or "Library"}} - files</title>
 <link rel=stylesheet href="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/codemirror.min.css">
 <link rel=stylesheet href="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/addon/dialog/dialog.min.css">
 <link rel=stylesheet href="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/addon/fold/foldgutter.min.css">
@@ -915,13 +1027,18 @@ body.dark #msg{background:#1e293b;color:#cbd5e1}body.dark #plain{background:#212
 @media(max-width:640px){ #tools button{padding:7px 9px;font-size:13px}#tools .lbl{display:none}
 #tools .sep{display:none}#fsel{flex:1 1 100%;order:-1}}
 </style></head><body>
-<header><a href="/pc/{{name|urlencode}}">⬅</a><b>📝 {{name}}</b><span id=badge></span>
-<span style="flex:1"></span><span id=ver class=muted style="color:#c7d2fe"></span></header><div class=bar></div>
+<header>{% if name %}<a href="/pc/{{name|urlencode}}">⬅</a><b>📝 {{name}}</b><span id=badge></span>
+{% else %}<a href="/">⬅</a><b>📚 Library</b><span class="muted lbl" style="color:#c7d2fe">files kept on the server - send them to any PC</span>{% endif %}
+<span style="flex:1"></span>{% if name %}<a href="/library" style="background:#ffffff1f;padding:7px 10px;border-radius:10px">📚<span class=lbl> Library</span></a>{% endif %}
+<span id=ver class=muted style="color:#c7d2fe"></span></header><div class=bar></div>
 <div id=tools>
  <select id=fsel onchange="pick()"></select>
- <button onclick="load()" title="Get the file from the PC again">⟳<span class=lbl> Reload</span></button>
- <button class=main onclick="save()" title="Ctrl+S">💾<span class=lbl> Save to PC</span></button>
- <label class=muted style="display:flex;gap:4px;align-items:center"><input type=checkbox id=force> stop &amp; restart if running</label>
+ <button onclick="newFile()" title="New file">➕<span class=lbl> New</span></button>
+ <button onclick="load()" title="Get the file again">⟳<span class=lbl> Reload</span></button>
+ <button class=main onclick="save()" title="Ctrl+S">💾<span class=lbl id=savelbl> Save</span></button>
+ <button onclick="sendDlg()" title="Send this file to one or more PCs">📤<span class=lbl> Send to PCs</span></button>
+ <button onclick="toLib()" id=tolib title="Keep a copy on the server">📚<span class=lbl> Copy to library</span></button>
+ <button onclick="delLib()" id=dellib style="display:none" title="Delete from the library">🗑</button>
  <span class=sep></span>
  <button onclick="find()" title="Ctrl+F">🔍<span class=lbl> Find</span></button>
  <button onclick="ex('findNext')" title="Ctrl+G">⬇<span class=lbl> Next</span></button>
@@ -936,12 +1053,14 @@ body.dark #msg{background:#1e293b;color:#cbd5e1}body.dark #plain{background:#212
  <button onclick="wrapT()" id=wbtn>↩<span class=lbl> Wrap</span></button>
  <button onclick="fontSz(1)">A+</button><button onclick="fontSz(-1)">A-</button>
  <button onclick="down()">⬇<span class=lbl> Download</span></button>
- <button onclick="upl.click()">⬆<span class=lbl> Open file</span></button>
- <input type=file id=upl accept=".json,application/json,text/plain" style="display:none" onchange="openLocal(this)">
+ <button onclick="upl.click()" title="Open .json files from this computer">⬆<span class=lbl> Upload</span></button>
+ <input type=file id=upl multiple accept=".json,application/json,text/plain" style="display:none" onchange="openLocal(this)">
  <button onclick="dark()">◐</button>
 </div>
-<div id=msg>Pick a file - it comes straight from the PC.</div>
+<div id=msg>Pick a file.</div>
 <div id=wrap><textarea id=plain style="display:none"></textarea></div>
+<div id=dlgbg style="display:none;position:fixed;inset:0;background:#0008;z-index:60;align-items:center;justify-content:center;padding:10px">
+ <div class=card id=dlg style="max-width:520px;width:100%;max-height:90vh;overflow:auto"></div></div>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/codemirror.min.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/mode/javascript/javascript.min.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/addon/dialog/dialog.min.js"></script>
@@ -955,12 +1074,17 @@ body.dark #msg{background:#1e293b;color:#cbd5e1}body.dark #plain{background:#212
 <script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/addon/fold/brace-fold.min.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/addon/selection/active-line.min.js"></script>
 <script>
-const NAME={{name|tojson}}; const B='/ui/pc/'+encodeURIComponent(NAME);
-let S={}, cm=null, cur='', saved='', errLine=null, fsz=+(localStorage.kpFsz||14);
+const NAME={{name|tojson}}; const B=NAME?'/ui/pc/'+encodeURIComponent(NAME):'';
+let S={}, LIB=[], extra=[], cm=null, cur='', saved='', errLine=null, fsz=+(localStorage.kpFsz||14);
 const $=id=>document.getElementById(id);
-function msg(t,cls){const m=$('msg');m.className=cls||'';m.innerHTML=t}
+const sleep=ms=>new Promise(r=>setTimeout(r,ms));
+function msg(t,cls){const m=$('msg');m.className=cls||'';m.innerHTML=t+' <span id=dmark class=dirty style="display:none">● not saved</span>';dirty()}
 function esc(t){return String(t).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]))}
-async function api(p,opt){const r=await fetch(B+p,opt); if(r.status==401){location='/login';throw 0} return r.json()}
+async function jget(u,opt){const r=await fetch(u,Object.assign({cache:'no-store'},opt||{}));if(r.status==401){location='/login';throw 0}
+ const d=await r.json().catch(()=>({}));if(!r.ok&&!d.error)d.error='error '+r.status;return d}
+function post(u,d,m){return jget(u,{method:m||'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(d||{})})}
+const isLib=f=>f.startsWith('lib:'), libName=f=>f.slice(4);
+const baseName=f=>isLib(f)?libName(f):f.split('/').pop();
 // ---- editor (CodeMirror, or a plain box if it could not load)
 function setupEditor(){
  if(window.CodeMirror){
@@ -981,7 +1105,7 @@ function find(){if(cm){cm.focus();cm.execCommand('find');return}
  const q=prompt('Find:');if(!q)return;const p=$('plain');const i=p.value.indexOf(q,p.selectionEnd);
  const j=i<0?p.value.indexOf(q):i;if(j<0){msg('Not found: '+esc(q),'bad');return}
  p.focus();p.setSelectionRange(j,j+q.length)}
-function dirty(){const d=getT()!==saved;document.title=(d?'● ':'')+NAME+' - files';
+function dirty(){const d=!!cur&&getT()!==saved;document.title=(d?'● ':'')+(NAME||'Library')+' - files';
  const el=$('dmark');if(el)el.style.display=d?'':'none'}
 window.addEventListener('beforeunload',e=>{if(cur&&getT()!==saved){e.preventDefault();e.returnValue=''}});
 function wrapT(){const w=localStorage.kpWrap!='1';localStorage.kpWrap=w?'1':'0';if(cm)cm.setOption('lineWrapping',w)}
@@ -993,7 +1117,7 @@ if(localStorage.kpDark=='1')document.body.classList.add('dark');
 function clearErr(){if(cm&&errLine!=null){cm.removeLineClass(errLine,'background','cm-err-line');errLine=null}}
 function check(show){clearErr();const t=getT();
  try{const v=JSON.parse(t); if(typeof v!='object'||Array.isArray(v)||v===null)throw new Error('the file must be { … }');
-  if(show)msg('✔ Valid JSON - '+Object.keys(v).length+' top keys','ok'); return v}
+  if(show)msg('✔ Valid JSON - '+Object.keys(v).length+' top keys'+(Array.isArray(v.seqs)?' · project with '+v.seqs.length+' sequence(s)':''),'ok'); return v}
  catch(e){let ln=null,col=null;const m=/line (\d+) column (\d+)/.exec(e.message), p=/position (\d+)/.exec(e.message);
   if(m){ln=+m[1]-1;col=+m[2]-1}else if(p){const pre=t.slice(0,+p[1]);ln=pre.split('\n').length-1;col=pre.length-pre.lastIndexOf('\n')-1}
   if(cm&&ln!=null){errLine=ln;cm.addLineClass(ln,'background','cm-err-line');cm.setCursor({line:ln,ch:col});cm.scrollIntoView(null,120)}
@@ -1007,47 +1131,143 @@ async function copyAll(){const t=getT();
  msg('📋 Copied '+t.length.toLocaleString()+' characters','ok')}
 function down(){if(!cur)return;const a=document.createElement('a');
  a.href=URL.createObjectURL(new Blob([getT()],{type:'application/json'}));
- a.download=NAME+' - '+cur.split('/').pop();a.click()}
-function openLocal(inp){const f=inp.files[0];if(!f)return;const r=new FileReader();
- r.onload=()=>{setT(String(r.result));dirty();check(true);msg('Opened '+esc(f.name)+' - press 💾 Save to PC to put it on '+esc(NAME))};
- r.readAsText(f);inp.value=''}
-// ---- talk to the PC
-async function cmd(c,args){
- const d=await api('/cmd',{method:'POST',headers:{'Content-Type':'application/json'},
-  body:JSON.stringify(Object.assign({cmd:c},args||{}))});
- for(let i=0;i<120;i++){await new Promise(r=>setTimeout(r,i<20?250:1000));
-  const k=await api('/ack/'+d.id); if(k.id)return k}
- return {ok:false,msg:'the PC did not answer - is it online?'}}
-function fileList(){return ['keypresser_settings.json'].concat((S.projects||[]).map(p=>'projects/'+p+'.json'))}
-function fillSel(){const sel=$('fsel'),L=fileList();if(sel._sig==L.join('|'))return;sel._sig=L.join('|');
- sel.innerHTML='<option value="">- pick a file -</option>'+L.map(f=>`<option value="${esc(f)}"${f==cur?' selected':''}>${f=='keypresser_settings.json'?'⚙ ':'📁 '}${esc(f)}${S.project&&f=='projects/'+S.project+'.json'?'  (open now)':''}</option>`).join('')}
+ a.download=(NAME?NAME+' - ':'')+baseName(cur);a.click()}
+// ---- file list
+function pcFiles(){return NAME?['keypresser_settings.json'].concat((S.projects||[]).map(p=>'projects/'+p+'.json')):[]}
+function allFiles(){return pcFiles().concat(LIB.map(f=>'lib:'+f.name)).concat(extra)}
+function label(f){if(isLib(f))return '📚 '+libName(f);if(f=='keypresser_settings.json')return '⚙ '+f;
+ return '📁 '+f.slice(9,-5)+(S.project&&f=='projects/'+S.project+'.json'?'  (open now)':'')}
+function fillSel(){const sel=$('fsel'),L=allFiles();const sig=L.join('|')+cur;if(sel._sig==sig)return;sel._sig=sig;
+ const pc=pcFiles().concat(extra.filter(f=>!isLib(f))), lib=LIB.map(f=>'lib:'+f.name).concat(extra.filter(isLib));
+ const o=f=>`<option value="${esc(f)}"${f==cur?' selected':''}>${esc(label(f))}</option>`;
+ sel.innerHTML='<option value="">- pick a file -</option>'+
+  (NAME?`<optgroup label="💻 On ${esc(NAME)}">${pc.map(o).join('')}</optgroup>`:'')+
+  `<optgroup label="📚 Library on the server">${lib.length?lib.map(o).join(''):'<option disabled>(empty - upload or copy files here)</option>'}</optgroup>`;
+ const l=isLib(cur);$('dellib').style.display=l?'':'none';$('tolib').style.display=cur&&!l?'':'none';
+ $('savelbl').textContent=l?' Save to library':(NAME&&cur?' Save to PC':' Save')}
+function setCur(f){cur=f;history.replaceState(null,'','#'+encodeURIComponent(f));$('fsel')._sig='';fillSel()}
 function pick(){const v=$('fsel').value;if(!v)return;
  if(cur&&getT()!==saved&&!confirm('You have changes that are not saved. Open the other file anyway?')){$('fsel').value=cur;return}
- cur=v;history.replaceState(null,'','#'+encodeURIComponent(v));load()}
-async function load(){if(!cur)return;
- if(getT()!==saved&&saved&&!confirm('Throw away your changes and get the file again?'))return;
+ setCur(v);load(true)}
+async function libList(){const d=await jget('/ui/library');LIB=Array.isArray(d)?d:[];extra=extra.filter(f=>!(isLib(f)&&LIB.some(x=>'lib:'+x.name==f)));fillSel()}
+// ---- PC commands
+async function pcCmd(pc,c,args){
+ const d=await post('/ui/pc/'+encodeURIComponent(pc)+'/cmd',Object.assign({cmd:c},args||{}));
+ if(d.error)return {ok:false,msg:d.error};
+ for(let i=0;i<120;i++){await sleep(i<20?250:1000);
+  const k=await jget('/ui/pc/'+encodeURIComponent(pc)+'/ack/'+d.id); if(k.id)return k}
+ return {ok:false,msg:'the PC did not answer - is it online?'}}
+async function load(force){if(!cur)return;
+ if(!force&&saved&&getT()!==saved&&!confirm('Throw away your changes and get the file again?'))return;
+ if(extra.includes(cur)){msg('New file - not saved yet');return}
+ if(isLib(cur)){const f=await jget('/ui/library/file?name='+encodeURIComponent(libName(cur)));
+  if(f.error){msg('✖ '+esc(f.error),'bad');return}
+  saved=f.text;setT(f.text);msg(`✔ 📚 <b>${esc(libName(cur))}</b> · ${(f.text.length/1024).toFixed(1)} KB · ${f.text.split('\n').length} lines · on the server`,'ok');return}
  msg('⏳ Asking '+esc(NAME)+' for '+esc(cur)+' …');
- const before=(await api('/file?path='+encodeURIComponent(cur))).time||0;
- const k=await cmd('get_file',{path:cur});
+ const before=(await jget(B+'/file?path='+encodeURIComponent(cur))).time||0;
+ const k=await pcCmd(NAME,'get_file',{path:cur});
  if(!k.ok){msg('✖ '+esc(k.msg||'failed'),'bad');return}
- let f={};for(let i=0;i<40;i++){f=await api('/file?path='+encodeURIComponent(cur));if((f.time||0)>before)break;await new Promise(r=>setTimeout(r,250))}
- if(!f.text&&f.text!==''){msg('✖ the file did not arrive','bad');return}
- saved=f.text;setT(f.text);dirty();
- msg(`✔ <b>${esc(cur)}</b> · ${(f.text.length/1024).toFixed(1)} KB · ${f.text.split('\n').length} lines · from the PC at ${new Date(f.time*1000).toLocaleTimeString()} <span id=dmark class=dirty style="display:none">● not saved</span>`,'ok')}
-async function save(){if(!cur){msg('Pick a file first','bad');return}
- const v=check(false); if(!v)return;
- const text=getT();
+ let f={};for(let i=0;i<40;i++){f=await jget(B+'/file?path='+encodeURIComponent(cur));if((f.time||0)>before)break;await sleep(250)}
+ if(typeof f.text!='string'){msg('✖ the file did not arrive','bad');return}
+ saved=f.text;setT(f.text);
+ msg(`✔ <b>${esc(cur)}</b> · ${(f.text.length/1024).toFixed(1)} KB · ${f.text.split('\n').length} lines · from the PC at ${new Date(f.time*1000).toLocaleTimeString()}`,'ok')}
+async function save(){if(!cur){msg('Pick a file first, or ➕ New','bad');return}
+ const v=check(false); if(!v)return; const text=getT();
+ if(isLib(cur)){const d=await post('/ui/library/file',{name:libName(cur),text:text});
+  if(d.error){msg('✖ '+esc(d.error),'bad');return}
+  saved=text;extra=extra.filter(f=>f!=cur);await libList();msg('✔ Saved in the library: '+esc(libName(cur)),'ok');return}
  const live=cur=='keypresser_settings.json'||(S.project&&cur=='projects/'+S.project+'.json');
- if(live&&!confirm('Save '+cur+' on '+NAME+'?\nKeypresser restarts there to load it (a copy of the old file is kept as .bak).'))return;
+ if(live&&!confirm('Save '+cur+' on '+NAME+'?\nKeyPresser restarts there to load it (the old file is kept as .bak).'))return;
  msg('⏳ Saving on '+esc(NAME)+' …');
- const k=await cmd('put_file',{path:cur,text:text,force:$('force').checked});
- if(k.ok){saved=text;dirty();msg('✔ '+esc(k.msg||'saved')+' <span id=dmark class=dirty style="display:none">● not saved</span>','ok')}
- else msg('✖ '+esc(k.msg||'not saved'),'bad')}
-async function tick(){try{S=await api('/state?quick=1')}catch(e){return}
- const st=S.online?S.state:'offline';$('badge').innerHTML=`<span class="dot ${st}"></span>${st}`;
+ const k=await pcCmd(NAME,'put_file',{path:cur,text:text,force:!!S.forceSave});
+ if(k.ok){saved=text;extra=extra.filter(f=>f!=cur);msg('✔ '+esc(k.msg||'saved'),'ok')}
+ else msg('✖ '+esc(k.msg||'not saved')+(/running/.test(k.msg||'')?' <button onclick="S.forceSave=true;save()">Stop it and save</button>':''),'bad')}
+// ---- new / upload / library
+function cleanName(n){n=String(n||'').trim().replace(/\.json$/i,'').replace(/[\\/:*?"<>|]+/g,'-').slice(0,80);return n}
+const TEMPLATE='{\n "keypresser_project": 1,\n "seqs": [\n  {\n   "name": "Sequence 1",\n   "loops": "0",\n   "steps": []\n  }\n ],\n "cur": 0,\n "pvars": {}\n}\n';
+function newFile(){
+ dlg(`<h3 style="margin-top:0">➕ New file</h3>
+  <label class=muted>Name</label><input id=nname style="width:100%" placeholder="My project">
+  <div style="margin:10px 0;display:grid;gap:6px">
+  ${NAME?`<label><input type=radio name=nwhere value=pc checked> 💻 New project on <b>${esc(NAME)}</b></label>`:''}
+  <label><input type=radio name=nwhere value=lib ${NAME?'':'checked'}> 📚 New file in the library (send it to PCs later)</label></div>
+  <label><input type=checkbox id=ncopy> Start from the file that's open now</label>
+  <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:12px"><button onclick="closeDlg()">Cancel</button>
+  <button class=main onclick="newGo()">Create</button></div>`);setTimeout(()=>$('nname').focus(),50)}
+function newGo(){const n=cleanName($('nname').value);if(!n){$('nname').focus();return}
+ const where=(document.querySelector('input[name=nwhere]:checked')||{}).value||'lib';
+ const f=where=='pc'?'projects/'+n+'.json':'lib:'+n+'.json';
+ if(allFiles().includes(f)&&!confirm(baseName(f)+' already exists. Replace what is in the editor with a new one?'))return;
+ const text=$('ncopy').checked&&cur?getT():TEMPLATE; closeDlg();
+ if(!extra.includes(f))extra.push(f); setCur(f); saved=''; setT(text);
+ msg('➕ New: <b>'+esc(baseName(f))+'</b> - edit it, then 💾 Save')}
+async function openLocal(inp){const files=[...inp.files];inp.value='';if(!files.length)return;
+ if(files.length>1||!cur){ // many files → straight into the library
+  let ok=0,bad=[];for(const f of files){const t=await f.text();
+   try{JSON.parse(t)}catch(e){bad.push(f.name);continue}
+   const d=await post('/ui/library/file',{name:cleanName(f.name)+'.json',text:t});if(d.error)bad.push(f.name+' ('+d.error+')');else ok++}
+  await libList();msg('⬆ '+ok+' file(s) added to the 📚 library'+(bad.length?' · not added: '+esc(bad.join(', ')):''),bad.length?'bad':'ok');
+  if(ok&&files.length==1){setCur('lib:'+cleanName(files[0].name)+'.json');load(true)}return}
+ const t=await files[0].text();
+ if(!confirm('Put "'+files[0].name+'" into the editor (in place of '+baseName(cur)+')?\nNothing is saved until you press 💾 Save.\n\n(Cancel = add it to the library instead)')){
+  const d=await post('/ui/library/file',{name:cleanName(files[0].name)+'.json',text:t});
+  await libList();msg(d.error?'✖ '+esc(d.error):'📚 Added to the library: '+esc(files[0].name),d.error?'bad':'ok');return}
+ setT(t);check(true);msg('Opened '+esc(files[0].name)+' - press 💾 Save to put it on '+esc(isLib(cur)?'the library':NAME))}
+async function toLib(){if(!cur)return;const v=check(false);if(!v)return;
+ const n=cleanName(prompt('Name in the library:',(NAME?NAME+' - ':'')+baseName(cur).replace(/\.json$/,'')));if(!n)return;
+ if(LIB.some(x=>x.name==n+'.json')&&!confirm(n+'.json is already in the library. Replace it?'))return;
+ const d=await post('/ui/library/file',{name:n+'.json',text:getT()});await libList();
+ msg(d.error?'✖ '+esc(d.error):'📚 Copied to the library as <b>'+esc(n)+'.json</b>',d.error?'bad':'ok')}
+async function delLib(){if(!isLib(cur))return;if(!confirm('Delete '+libName(cur)+' from the library?'))return;
+ const d=await jget('/ui/library/file?name='+encodeURIComponent(libName(cur)),{method:'DELETE'});
+ if(d.error){msg('✖ '+esc(d.error),'bad');return}
+ cur='';saved='';setT('');await libList();msg('🗑 Deleted')}
+// ---- send to PCs
+function dlg(h){$('dlg').innerHTML=h;$('dlgbg').style.display='flex'}
+function closeDlg(){$('dlgbg').style.display='none'}
+$('dlgbg').addEventListener('click',e=>{if(e.target.id=='dlgbg')closeDlg()});
+async function sendDlg(){if(!cur){msg('Pick or create a file first','bad');return}
+ const v=check(false);if(!v)return;
+ const pcs=await jget('/ui/pcs');const isSet=!Array.isArray(v.seqs)&&('seqs' in v||'gvars' in v||'remote' in v||cur.endsWith('keypresser_settings.json'));
+ const def=cur.startsWith('projects/')?cur.slice(9,-5):baseName(cur).replace(/\.json$/,'').replace(/^.* - /,'');
+ dlg(`<h3 style="margin-top:0">📤 Send to PCs</h3>
+  <div class=muted style="margin-bottom:8px">Sends what is in the editor now${getT()!==saved?' (not saved yet - that is fine)':''}.</div>
+  <b>Put it on the PC as</b>
+  <div style="display:grid;gap:6px;margin:6px 0 10px">
+   <label><input type=radio name=as value=project ${isSet?'':'checked'}> 📁 a project named <input id=pname value="${esc(def)}" style="width:55%"></label>
+   <label><input type=radio name=as value=settings ${isSet?'checked':''}> ⚙ keypresser_settings.json <span class=muted>(each PC keeps its own server connection and Gemini key)</span></label></div>
+  <b>PCs</b> <a href="#" onclick="document.querySelectorAll('.pcck').forEach(c=>c.checked=true);return false">all</a> ·
+  <a href="#" onclick="document.querySelectorAll('.pcck').forEach(c=>c.checked=false);return false">none</a>
+  <div style="display:grid;gap:4px;margin:6px 0 10px;max-height:40vh;overflow:auto">
+  ${pcs.map(p=>`<label><input type=checkbox class=pcck value="${esc(p.name)}" ${p.name==NAME?'checked':''}> <span class="dot ${p.online?p.state:'offline'}"></span>${esc(p.name)} <span class=muted>${p.online?esc(p.state||''):'offline - it gets it when it comes online'}</span></label>`).join('')||'<span class=muted>No PCs yet</span>'}</div>
+  <label><input type=checkbox id=sforce> If KeyPresser is running there: stop it and load the new file</label>
+  <div id=sres style="margin-top:10px"></div>
+  <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:12px"><button onclick="closeDlg()">Close</button>
+  <button class=main id=sgo onclick="sendGo()">📤 Send</button></div>`)}
+async function sendGo(){const as=(document.querySelector('input[name=as]:checked')||{}).value;
+ const pcs=[...document.querySelectorAll('.pcck:checked')].map(c=>c.value);if(!pcs.length){alert('Tick at least one PC');return}
+ let path='keypresser_settings.json';
+ if(as=='project'){const n=cleanName($('pname').value);if(!n){$('pname').focus();return}path='projects/'+n+'.json'}
+ if(as=='settings'&&!confirm('Replace keypresser_settings.json on '+pcs.length+' PC(s)?\nKeyPresser restarts there. Their own server connection and Gemini key are kept.'))return;
+ $('sgo').disabled=true;const res=$('sres');
+ const d=await post('/ui/send',{pcs:pcs,path:path,text:getT(),force:$('sforce').checked});
+ if(d.error){res.innerHTML='<span style="color:#be123c">✖ '+esc(d.error)+'</span>';$('sgo').disabled=false;return}
+ const rows={};res.innerHTML=pcs.map(p=>`<div id="r_${btoa(unescape(encodeURIComponent(p))).replace(/=/g,'')}">⏳ ${esc(p)} …</div>`).join('');
+ const el=p=>document.getElementById('r_'+btoa(unescape(encodeURIComponent(p))).replace(/=/g,''));
+ const left=new Set(pcs);
+ for(let i=0;i<180&&left.size;i++){await sleep(i<20?400:1500);
+  for(const p of [...left]){const k=await jget('/ui/pc/'+encodeURIComponent(p)+'/ack/'+d.ids[p]);
+   if(k.id){left.delete(p);el(p).innerHTML=(k.ok?'✔ ':'✖ ')+esc(p)+' - '+esc(k.msg||'')}}}
+ for(const p of left)el(p).innerHTML='⏳ '+esc(p)+' - waiting (it gets the file when it comes online)';
+ $('sgo').disabled=false; if(NAME&&pcs.includes(NAME))tick()}
+// ---- status
+async function tick(){if(!NAME)return;try{S=Object.assign(S,await jget(B+'/state?quick=1'))}catch(e){return}
+ const st=S.online?S.state:'offline';$('badge').innerHTML=`<span class="dot ${st}"></span>${esc(st)}`;
  $('ver').textContent=S.version?'KeyPresser '+S.version:'';fillSel()}
-setupEditor(); tick().then(()=>{const h=decodeURIComponent(location.hash.slice(1));
- if(h&&fileList().includes(h)){cur=h;fillSel();$('fsel').value=h;load()}}); setInterval(tick,3000);
+setupEditor();
+Promise.all([tick(),libList()]).then(()=>{const h=decodeURIComponent(location.hash.slice(1));
+ if(h&&allFiles().includes(h)){setCur(h);load(true)}else if(!NAME&&!LIB.length)msg('📚 The library is empty - ⬆ Upload .json files (several at once is fine), or ➕ New. On a PC page use 📚 Copy to library.')});
+setInterval(tick,3000);
 </script></body></html>"""
 
 

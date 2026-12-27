@@ -189,6 +189,9 @@ check(a.get("ok") and f_.get("text") == txt,
 a, _ = cmd("put_file", path="projects/Edited online.json", text="{bad json")
 check(not a.get("ok") and "JSON" in a.get("msg", ""),
       f"bad JSON is refused ({a.get('msg')})")
+a, _ = cmd("put_file", path="projects/Not a project.json", text='{"a": 1}')
+check(not a.get("ok") and "project" in a.get("msg", ""),
+      f"a file that is not a project is refused ({a.get('msg')})")
 a, _ = cmd("get_file", path="../../Windows/win.ini")
 check(not a.get("ok"), f"other files can't be read ({a.get('msg')})")
 
