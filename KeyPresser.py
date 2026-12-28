@@ -1338,6 +1338,19 @@ class RemoteClient:
                     a.log(f"remote {n} {msg}")
                 self.shot_now = self.live
                 return self._ack(c, True, msg)
+            if n == "shot" and c.get("hd"):
+                # 📸 one sharp full-size picture (not the small live one)
+                import io as _io
+                img, size = screen_image(100000)          # no shrinking
+                out = _io.BytesIO()
+                img.save(out, "JPEG", quality=92, subsampling=0,
+                         optimize=False)
+                data = out.getvalue()
+                _rhttp("POST", f"/api/hd?size={size}", raw=data, timeout=60,
+                       ctype="image/jpeg")
+                return self._ack(c, True, f"HD picture {img.size[0]}×"
+                                          f"{img.size[1]}, "
+                                          f"{len(data) // 1024} KB")
             if n == "shot":
                 if "every" in c:
                     self.smart = bool(c.get("smart"))

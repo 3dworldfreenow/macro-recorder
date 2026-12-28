@@ -191,6 +191,13 @@ print(f"     🧩 smart: {len(kinds)} updates in 6 s ({kinds.count('key')} full,
       f"{state().get('stream')}")
 check("key" in kinds and kinds.count("delta") >= 3,
       "🧩 smart live: one full picture, then only the changed squares")
+a, _ = cmd("shot", hd=True)
+hd = op.open(B + "/ui/pc/PC-1/hd.jpg", timeout=20).read()
+from PIL import Image as _I
+import io as _io
+_w, _h = _I.open(_io.BytesIO(hd)).size
+print(f"     📸 HD: {a.get('msg')} · {_w}x{_h}")
+check(a.get("ok") and _w >= 1000, f"📸 HD picture is full size ({_w}x{_h})")
 tick.kill()
 cmd("shot", every=1)
 

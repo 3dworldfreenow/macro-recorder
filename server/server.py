@@ -12,6 +12,7 @@ Data is kept in the folder  data/  next to this file (JSON files).
 import argparse
 import hmac
 import json
+import urllib.parse
 import re
 import os
 import secrets
@@ -293,6 +294,20 @@ def _count_bytes(st, n):
     b = st.setdefault("bytes", [])
     b.append((time.time(), n))
     del b[:-400]
+
+
+@app.post("/api/hd")
+@pc_auth
+def api_hd(name):
+    """📸 One full-size, sharp picture (asked with 📸 HD)."""
+    data = request.get_data()
+    if not data or len(data) > 15_000_000:
+        return jsonify(error="bad image"), 400
+    with LOCK:
+        st = pc_state(name)
+        st["hd"], st["hd_time"] = data, time.time()
+        st["hd_size"] = request.args.get("size", "")
+    return jsonify(ok=True)
 
 
 @app.post("/api/smart")
@@ -934,6 +949,24 @@ def ui_settings():
     return jsonify(SRV_SET)
 
 
+@app.get("/ui/pc/<name>/hd.jpg")
+@login_required
+def ui_hd(name):
+    pc_by_name(name)
+    with LOCK:
+        st = pc_state(name)
+        data, t = st.get("hd"), st.get("hd_time", 0)
+    if not data:
+        return jsonify(error="no HD picture yet"), 404
+    fn = f"{name} {time.strftime('%Y-%m-%d %H-%M-%S', time.localtime(t))}.jpg"
+    r = Response(data, mimetype="image/jpeg")
+    r.headers["Cache-Control"] = "no-store"
+    r.headers["Content-Disposition"] = (
+        ("attachment" if request.args.get("dl") else "inline") +
+        "; filename*=UTF-8''" + urllib.parse.quote(fn))
+    return r
+
+
 @app.get("/ui/pc/<name>/shot.jpg")
 @login_required
 def ui_shot(name):
@@ -1123,7 +1156,7 @@ transform:translate(-50%,-50%)}
    <option value=0.25>⚡ 4 per second</option><option value=0.5>2 per second</option>
    <option value=1 selected>every 1 s</option><option value=2>every 2 s</option>
    <option value=5>every 5 s</option><option value=0>only when it changes</option></select>
-  <button onclick="cmd('shot')">📸 Now</button>
+  <button onclick="hdShot()" title="One sharp, full-size picture">📸 HD picture</button>
   <button class=main onclick="fsOpen()">⛶ Full screen</button></div><br>
   <img id=screen alt="No picture yet - turn on ⚡ Live or tap 📸 Now">
   <div class=muted id=clickinfo></div></div>
@@ -1182,6 +1215,15 @@ transform:translate(-50%,-50%)}
   <b>Active links</b><div id=glist class=muted style="margin-top:6px">…</div>
   <div style="text-align:right;margin-top:12px"><button onclick="document.getElementById('gbg').style.display='none'">Close</button></div>
  </div></div>
+<div id=hdbg style="display:none;position:fixed;inset:0;background:#000e;z-index:80;flex-direction:column">
+ <div style="display:flex;gap:6px;align-items:center;padding:8px 10px;background:#0f172a;color:#e2e8f0;flex-wrap:wrap">
+  <b>📸 HD picture</b><span id=hdinfo style="opacity:.8;font-size:13px"></span><span style="flex:1"></span>
+  <button onclick="hdZoom()" id=hdz>🔍 100%</button><button onclick="hdShot()">⟳ New</button>
+  <a id=hddl style="background:#16a34a;color:#fff;padding:7px 12px;border-radius:10px;text-decoration:none">⬇ Download</a>
+  <a id=hdopen target=_blank style="background:#334155;color:#fff;padding:7px 12px;border-radius:10px;text-decoration:none">↗ Open</a>
+  <button onclick="document.getElementById('hdbg').style.display='none'">✕</button></div>
+ <div id=hdwrap style="flex:1;overflow:auto;display:flex;align-items:center;justify-content:center">
+  <img id=hdimg style="max-width:100%;max-height:100%;cursor:zoom-in" onclick="hdZoom()"></div></div>
 <div id=fs><div id=fsbar>
  <b id=fsname></b><span id=fsinfo style="opacity:.8"></span><span style="flex:1"></span>
  <button id=fskb onclick="fsKb()">⌨ <span class=lbl>Keyboard: </span><i>OFF</i></button>
@@ -1192,6 +1234,7 @@ transform:translate(-50%,-50%)}
   <option value=s0.0334>🧩 30/s</option><option value=s0.0667>🧩 15/s</option><option value=s0.1>🧩 10/s</option>
   <option value=0.0334>30/s</option><option value=0.0667>15/s</option>
   <option value=0.1>10/s</option><option value=0.25>4/s</option><option value=1>1/s</option></select>
+ <button onclick="hdShot()" title="One sharp, full-size picture">📸<span class=lbl> HD</span></button>
  <button onclick="fsClose()">✕<span class=lbl> Exit</span></button></div>
  <div id=fskeys>
   <button class=m data-m=ctrl onclick="mod(this)">Ctrl</button><button class=m data-m=shift onclick="mod(this)">Shift</button>
@@ -1412,6 +1455,22 @@ async function delPc(name){
  if(d.ok){alert('🗑 '+name+' is deleted');if(location.pathname!='/')location='/';else load()}
  else alert('✖ '+(d.error||'not deleted'))}
 
+// ---------- 📸 HD picture
+let hdBig=false;
+async function hdShot(){const bg=document.getElementById('hdbg'),info=document.getElementById('hdinfo');
+ if(document.fullscreenElement)document.exitFullscreen().catch(()=>{});
+ bg.style.display='flex';info.textContent='⏳ asking the PC for a sharp picture…';
+ const d=await api('/cmd',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({cmd:'shot',hd:true})});
+ let k=null;for(let i=0;i<90;i++){await new Promise(r=>setTimeout(r,i<20?300:1000));k=await api('/ack/'+d.id);if(k.id)break;k=null}
+ if(!k){info.textContent='✖ the PC did not answer - is it online?';return}
+ if(!k.ok){info.textContent='✖ '+(k.msg||'failed');return}
+ const u=B+'/hd.jpg?t='+Date.now();document.getElementById('hdimg').src=u;
+ document.getElementById('hddl').href=B+'/hd.jpg?dl=1&t='+Date.now();document.getElementById('hdopen').href=u;
+ info.textContent='✔ '+k.msg+' · '+new Date().toLocaleTimeString()}
+function hdZoom(){hdBig=!hdBig;const i=document.getElementById('hdimg'),w=document.getElementById('hdwrap');
+ i.style.maxWidth=hdBig?'none':'100%';i.style.maxHeight=hdBig?'none':'100%';i.style.cursor=hdBig?'zoom-out':'zoom-in';
+ w.style.alignItems=hdBig?'flex-start':'center';w.style.justifyContent=hdBig?'flex-start':'center';
+ document.getElementById('hdz').textContent=hdBig?'🔍 Fit':'🔍 100%'}
 // ---------- 🔗 guest links
 async function guestDlg(){document.getElementById('gbg').style.display='flex';document.getElementById('gnew').innerHTML='';guestList()}
 function fmtLeft(s){s=Math.max(0,s);return s>=86400?Math.floor(s/86400)+' d '+Math.floor(s%86400/3600)+' h':s>=3600?Math.floor(s/3600)+' h '+Math.floor(s%3600/60)+' min':Math.floor(s/60)+' min '+(s%60)+' s'}
