@@ -200,6 +200,13 @@ jobs:
           if ($order -ne "Home,End,End,End") { throw "once step should run only in loop 1" }
           "ONCE/EVERY TEST PASSED"
 
+      - name: Test every step window opens fully
+        shell: pwsh
+        run: |
+          $env:PYTHONIOENCODING = "utf-8"
+          python tests\editor_smoke.py
+          if ($LASTEXITCODE -ne 0) { throw "a step window is broken" }
+
       - name: Test 🎲 group chance, If chance, rand() and 💬 ready replies
         shell: pwsh
         run: |

@@ -5095,8 +5095,8 @@ class StepDialog(Dialog):
                        "the invoice. || Received, thank you!\n"
                        "|| = more replies (one is picked at random) · "
                        "* => … = when no words match · {name} works · "
-                       "\\n = new line", size=10, bold=False, fg="#555",
-                   justify="left").pack(anchor="w")
+                       "\\n = new line", size=10, bold=False, fg="#555"
+                   ).pack(anchor="w")
         soft_button(rb, "＋ Example rules", lambda: self.ai_ready.insert(
             "end", ("\n" if self.ai_ready.get("1.0", "end").strip() else "")
             + "invoice | payment | bill => Thank you, I have received it. "
