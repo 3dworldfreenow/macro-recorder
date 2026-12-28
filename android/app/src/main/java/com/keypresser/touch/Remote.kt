@@ -371,6 +371,30 @@ object Remote {
                 Engine.rev++
                 return true to (if (run) "$nm = $v (saved - used from the next run)" else "$nm = $v (saved)")
             }
+            "run_step" -> {
+                if (run) return false to "KeyPresser is running - stop it first"
+                if (KPService.inst == null) return false to "Accessibility is off for KeyPresser on the phone"
+                var st: JSONObject? = c.optJSONObject("step")
+                if (st == null) {
+                    val p = c.optJSONArray("path") ?: return false to "which step?"
+                    var l = synchronized(Proj.lock) { Proj.steps() }
+                    for (k in 0 until p.length()) {
+                        val j = p.optInt(k, -1) - (if (c.optBoolean("one_based")) 1 else 0)
+                        if (j !in 0 until l.length()) return false to "there is no such step in this sequence"
+                        st = l.getJSONObject(j)
+                        l = st.optJSONArray("steps") ?: JSONArray()
+                    }
+                }
+                val s2 = try { K.validateStep(K.copy(st!!)) } catch (e: IllegalArgumentException) { return false to "✖ ${e.message}" }
+                s2.put("amin", 0).put("amax", 0)
+                val seq = JSONObject().put("name", "Test").put("loops", "1").put("steps", JSONArray().put(s2))
+                val d = c.optInt("delay", 1).coerceIn(0, 30)
+                onMain {
+                    val a = Api.activity
+                    if (a != null) a.startRun(seq, true, d) else { Overlay.showPanel(ctx); Engine.start(ctx, seq, true, d) }
+                }
+                return true to "▶ running once: " + (s2.optString("name").ifEmpty { K.describe(s2) })
+            }
             "steppics" -> return false to "📷 step pictures are not on the phone yet"
             "skip_step", "next_loop", "goto_step" -> return false to "not on the phone yet"
             "check_update", "update_app" -> return false to "phone updates come in the next stage"

@@ -564,7 +564,7 @@ const PANELS={
     +sec('⌨ How',chips(id,'how',[['paste','Paste'],['type','Type letters']])+tog(id,'enter','Press Enter after'))},
  group:id=>{const E=EDS[id].E,M=META;const subs=E.steps||[];
    return sec('🗂 Sub-steps',(subs.length?subs.map((s,k)=>`<div class="subst"><span class="num">${k+1}</span><span class="d">${esc(s.name?s.name+' · ':'')}${esc(subDesc(s))}</span>
-     <button class="mini" onclick="subEd(${id},${k})">✏</button><button class="mini" onclick="subMv(${id},${k},-1)">▲</button><button class="mini" onclick="subMv(${id},${k},1)">▼</button><button class="mini" onclick="subDel(${id},${k})">🗑</button></div>`).join(''):'<div class="hint">No sub-steps yet.</div>')
+     <button class="mini" onclick="subEd(${id},${k})">✏</button><button class="mini" title="Run this sub-step once" onclick="cmd('test_step_data',{step:clean(EDS[${id}].E.steps[${k}])})">▶</button><button class="mini" onclick="subMv(${id},${k},-1)">▲</button><button class="mini" onclick="subMv(${id},${k},1)">▼</button><button class="mini" onclick="subDel(${id},${k})">🗑</button></div>`).join(''):'<div class="hint">No sub-steps yet.</div>')
      +`<button class="btn-add mini" style="margin-top:6px" onclick="subEd(${id},-1)">＋ Add sub-step</button>`)+timesUI(id)
     +sec('🔁 Repeat for each value of a variable',selF(id,'foreach',M.vars,'(off)'),'Example: user = 0-10, then u/{user} in a link opens Gmail user 0…10')
     +sec('👥 Run for each account',(E.accounts||[]).map((a,k)=>`<div class="subst"><span class="d">${esc([a.browser,a.profile_name||a.profile_dir,a.gmail?('Gmail '+(String(a.gmail).includes('@')?a.gmail:'u/'+a.gmail)):''].filter(Boolean).join(' · ')||'(same as the link)')}</span><button class="mini" onclick="accDel(${id},${k})">🗑</button></div>`).join('')
@@ -614,7 +614,7 @@ async function openEditor(step,title,onSave,local){
   const o=document.createElement('div');o.className='ovl';
   o.innerHTML=`<div class="ed"><div class="top"><h3>${esc(title)}</h3><button class="ghost" onclick="edClose(${id})">✕</button></div>
    <div class="body" id="edb${id}"></div><div class="bot"><button class="cancel" onclick="edClose(${id})">Cancel</button>
-   ${local?'':`<button class="mini" onclick="edTest(${id})">▶ Test</button>`}<button class="save" onclick="edSave(${id})">✔ Save</button></div></div>`;
+   <button class="mini" onclick="edTest(${id})">▶ Test</button><button class="save" onclick="edSave(${id})">✔ Save</button></div></div>`;
   o.addEventListener('click',e=>{if(e.target===o)edClose(id)});
   document.body.appendChild(o);
   EDS[id]={E,o,onSave,local,dirty:false,err:'',render(){

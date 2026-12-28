@@ -4902,7 +4902,8 @@ class StepDialog(Dialog):
                                         ("🗑 Delete", self.g_delete),
                                         ("▲ Up", lambda: self.g_move(-1)),
                                         ("▼ Down", lambda: self.g_move(1)),
-                                        ("⧉ Copy", self.g_copy))):
+                                        ("⧉ Copy", self.g_copy),
+                                        ("▶ Test", self.g_test))):
             soft_button(gb, t_, cmd, size=10, padx=3).grid(
                 row=0, column=k_, sticky="ew", padx=2)
             gb.columnconfigure(k_, weight=1, uniform="g")
@@ -5818,6 +5819,34 @@ class StepDialog(Dialog):
         if 0 <= j < len(self.g_steps):
             self.g_steps[i], self.g_steps[j] = self.g_steps[j], self.g_steps[i]
             self.g_refresh(j)
+
+    def g_test(self):
+        """▶ Run the chosen sub-step once (this window hides meanwhile)."""
+        i = self.g_sel()
+        app = getattr(App, "inst", None)
+        if i is None or app is None:
+            return
+        if app.running():
+            messagebox.showinfo("KeyPresser", "Stop KeyPresser first.",
+                                parent=self)
+            return
+        try:
+            st = validate_step(json.loads(json.dumps(self.g_steps[i])))
+        except ValueError as e:
+            messagebox.showerror("KeyPresser", str(e), parent=self)
+            return
+        st["amin"] = st["amax"] = 0
+        self.withdraw()
+        app._launch(lambda: app.work_sequence(
+            {"steps": [st], "loops": 1, "delay": 1}, test=True))
+
+        def back():
+            if app.running():
+                self.after(300, back)
+            else:
+                self.deiconify()
+                self.lift()
+        self.after(800, back)
 
     def g_copy(self):
         i = self.g_sel()
@@ -7010,6 +7039,7 @@ class App:
     BG = "#f4f6fd"
 
     def __init__(self, root, args):
+        App.inst = self
         self.root, self.args = root, args
         self.q = queue.Queue()
         self.stop = threading.Event()
@@ -8177,6 +8207,36 @@ class App:
         if n == "check_update":
             self.check_update(quiet=False)
             return True, f"this PC has {APP_VERSION}"
+        if n == "run_step":
+            # ▶ run one step or a whole group once, as a test
+            if run:
+                return False, "KeyPresser is running - stop it first"
+            st = c.get("step")
+            if st is None:
+                path = c.get("path") or []
+                try:
+                    L = self.steps
+                    for k_, p_ in enumerate(path):
+                        j_ = int(p_) - 1 if c.get("one_based") else int(p_)
+                        if j_ < 0:
+                            raise IndexError
+                        st = L[j_]
+                        if k_ < len(path) - 1:
+                            L = st.get("steps") or []
+                except (IndexError, ValueError, TypeError, AttributeError):
+                    return False, "there is no such step in this sequence"
+                if st is None:
+                    return False, "which step?"
+            try:
+                st = validate_step(json.loads(json.dumps(st)))
+            except ValueError as e:
+                return False, f"✖ {e}"
+            st["amin"] = st["amax"] = 0
+            self._launch(lambda: self.work_sequence(
+                {"steps": [st], "loops": 1,
+                 "delay": max(0, min(30, fnum(c.get("delay"), 1)))},
+                test=True))
+            return True, "▶ running once: " + (st.get("name") or describe(st))
         if n == "start":
             if run:
                 return True, "already running"

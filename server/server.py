@@ -42,7 +42,7 @@ ONLINE_SECS = 45      # no heartbeat for this long = offline
 APP_CMDS = {"start", "stop", "pause", "resume", "restart_project",
             "open_project", "restart_app", "skip_step", "goto_step",
             "next_loop", "set_var", "shot", "get_terms", "update_app",
-            "check_update", "get_file", "put_file", "steppics"}
+            "check_update", "get_file", "put_file", "steppics", "run_step"}
 KEY_CMDS = {"key", "type", "click", "scroll"}          # need "allow remote keyboard"
 
 app = Flask(__name__)
@@ -1261,6 +1261,7 @@ transform:translate(-50%,-50%)}
   <button class=pconly onclick="cmd('skip_step')">⏭ Skip step</button>
   <button class=pconly onclick="cmd('next_loop')">🔄 Next loop</button>
   <button class=pconly onclick="gotoStep()">↩ Go to step…</button>
+  <button onclick="runStep()" title="Run one step or a whole group once, as a test">▶ Run a step…</button>
   <button class=pconly onclick="if(confirm('Restart KeyPresser on this PC?'))cmd('restart_app')">♻ Restart app</button>
   <button onclick="guestDlg()">🔗 Guest link</button>
   <button style="background:#ffe4e6;color:#be123c" onclick="delPc(NAME)">🗑 Delete PC</button>
@@ -1341,6 +1342,9 @@ async function cmd(c,args){
 function key(k){if(k)cmd('key',{key:k})}
 function typeText(){let t=document.getElementById('txt'); if(t.value){cmd('type',{text:t.value}); t.value=''}}
 function gotoStep(){let n=prompt('Go to step number:'); if(n)cmd('goto_step',{n:+n})}
+function runStep(){let n=prompt('Run which step once? (in the open sequence)\nA number like 3 - or 3.2 for sub-step 2 of group 3. A group runs all its sub-steps.');
+ if(!n)return;const p=String(n).trim().split('.').map(x=>parseInt(x,10));
+ if(p.some(x=>!(x>0)))return alert('Write a step number like 3 or 3.2');cmd('run_step',{path:p,one_based:true})}
 async function toggleLive(){live=!live; await api('/live',{method:'POST',
  headers:{'Content-Type':'application/json'},body:JSON.stringify({on:live})});
  if(live){shotCmd(document.getElementById('every').value);screenLoop()} paint()}
@@ -2135,10 +2139,13 @@ function card(st,path){const k=pk(path),open=!!OPEN[k],num=path.map(x=>x+1).join
  const w=(st.type!='wait'&&(+st.amin||+st.amax))?`<span class=badge>then ${fmt(st.amin||0)}${+st.amax!=+st.amin?'–'+fmt(st.amax):''} s</span>`:'';
  let h=`<div class="scard ${open?'open':''} ${st.type}"><div class=shead onclick='tgl(${pj(path)})'><span class=snum>${num}</span>
   <span class=sbody>${st.name?`<b>${A(st.name)}</b><br>`:''}<span id="d_${k.replace(/\./g,'_')}">${A(desc(st))}</span> ${w}${st.run=='once'?'<span class="badge once">only first loop</span>':''}</span>
-  <span class=sbtn onclick="event.stopPropagation()"><button title="Edit" onclick='tgl(${pj(path)})'>✏</button><button title="Up" onclick='mv(${pj(path)},-1)'>▲</button><button title="Down" onclick='mv(${pj(path)},1)'>▼</button><button title="Copy" onclick='dup(${pj(path)})'>⧉</button><button title="Delete" onclick='del(${pj(path)})'>🗑</button></span></div>`;
+  <span class=sbtn onclick="event.stopPropagation()"><button title="Edit" onclick='tgl(${pj(path)})'>✏</button><button title="Up" onclick='mv(${pj(path)},-1)'>▲</button><button title="Down" onclick='mv(${pj(path)},1)'>▼</button><button title="Copy" onclick='dup(${pj(path)})'>⧉</button>${NAME?`<button title="Run this ${st.type=='group'?'group':'step'} once on ${A(NAME)}" onclick='runOn(${pj(path)})'>▶</button>`:''}<button title="Delete" onclick='del(${pj(path)})'>🗑</button></span></div>`;
  if(open)h+=form(path);
  if(st.type=='group')h+=`<div class=subs>${(st.steps||[]).map((s,i)=>card(s,path.concat([i]))).join('')}${addRow(path)}</div>`;
  return h+'</div>'}
+async function runOn(path){let L=P.seqs[SQ].steps,st=null;for(const i of path){st=L[i];L=(st&&st.steps)||[]}
+ if(!st)return;msg('⏳ Running '+(st.type=='group'?'the group':'step')+' '+path.map(x=>x+1).join('.')+' on '+esc(NAME)+' …');
+ const k=await pcCmd(NAME,'run_step',{step:st});msg((k.ok?'✔ ':'✖ ')+esc(k.msg||''),k.ok?'ok':'bad')}
 function addRow(path){return `<div class=addrow><select id="nt_${pk(path)}">${TYPES.map(([v,t])=>`<option value="${v}">${t}</option>`).join('')}</select><button onclick='addStep(${pj(path)})'>＋ Add ${path.length?'sub-step':'step'}</button></div>`}
 function drawSteps(){if(!P)return;const q=P.seqs[SQ];const pv=P.pvars||{};const pr=problems();
  const sy=$('stepsview').scrollTop;
