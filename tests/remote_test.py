@@ -233,23 +233,34 @@ print("5c) ▶ run one step / a group from the server")
 if state()["state"] != "stopped":
     cmd("stop")
     wait_for(lambda: state()["state"] == "stopped", 20, "stopped before run_step")
-a, _ = cmd("run_step", step={"type": "set", "var": "n", "op_set": "=",
-                             "value": "42"})
+
+
+def run_done():
+    time.sleep(2.5)                     # the run ends; the state catches up
+    wait_for(lambda: state()["state"] == "stopped", 15, "stopped after the run")
+
+
+a, _ = cmd("run_step", delay=0, step={"type": "set", "var": "n",
+                                      "op_set": "=", "value": "42"})
 check(a.get("ok"), f"run a step sent from the server ({a.get('msg')})")
 wait_for(lambda: log_lines("set n=42"), 15, "the step ran (n=42)")
-wait_for(lambda: state()["state"] == "stopped", 15, "stops after one step")
-a, _ = cmd("run_step", step={"type": "group", "times": 2, "steps": [
+run_done()
+a, _ = cmd("run_step", delay=0, step={"type": "group", "times": 2, "steps": [
     {"type": "set", "var": "g", "op_set": "+", "value": "5"}]})
 check(a.get("ok"), f"run a group ({a.get('msg')})")
 wait_for(lambda: log_lines("set g=10"), 15, "the group ran 2 times (g=10)")
-wait_for(lambda: state()["state"] == "stopped", 15, "stopped again")
-a, _ = cmd("run_step", path=[1], one_based=True)
+run_done()
+before = len(log_lines("set n="))
+a, _ = cmd("run_step", delay=0, path=[1], one_based=True)
 check(a.get("ok"), f"run step number 1 of the sequence ({a.get('msg')})")
-wait_for(lambda: state()["state"] == "stopped", 15, "stopped after step 1")
+wait_for(lambda: len(log_lines("set n=")) > before, 15, "step 1 ran")
+run_done()
 a, _ = cmd("run_step", path=[9], one_based=True)
-check(not a.get("ok"), f"step 9 does not exist ({a.get('msg')})")
-a, _ = cmd("run_step", step={"type": "wait", "amin": 6, "amax": 6})
-time.sleep(1)
+check(not a.get("ok") and "no such" in a.get("msg", ""),
+      f"step 9 does not exist ({a.get('msg')})")
+a, _ = cmd("run_step", delay=0, step={"type": "wait", "amin": 8, "amax": 8})
+check(a.get("ok"), f"a long step runs ({a.get('msg')})")
+time.sleep(1.5)
 a2, _ = cmd("run_step", step={"type": "wait", "amin": 1, "amax": 1})
 check(not a2.get("ok"), f"no second run while one runs ({a2.get('msg')})")
 cmd("stop")

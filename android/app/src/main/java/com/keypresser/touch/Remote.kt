@@ -67,6 +67,14 @@ object Remote {
         thread("kp wait") { waitLoop() }
         thread("kp shot") { shotLoop() }
         thread("kp input") { while (true) { val c2 = inq.take(); run(c2) } }
+        thread("kp watch") {                 // tell the server at once when a run starts / ends
+            var sig = ""
+            while (true) {
+                Thread.sleep(250)
+                val now = "${Engine.running}|${Engine.paused}|${Engine.liveStep}"
+                if (now != sig) { sig = now; if (on && connected) poke() }
+            }
+        }
     }
 
     private fun thread(n: String, f: () -> Unit) = Thread({
@@ -213,10 +221,14 @@ object Remote {
     /** JPEG of the screen, at most [maxW] wide (0 = full size). */
     fun picture(maxW: Int, q: Int): Pair<ByteArray, String>? {
         val s = KPService.inst ?: return null
-        val l = CountDownLatch(1)
         var bm: Bitmap? = null
-        s.shot { bm = it; l.countDown() }
-        l.await(5, TimeUnit.SECONDS)
+        for (k in 0 until 3) {                 // Android allows ~1 picture a second - try again
+            val l = CountDownLatch(1)
+            s.shot { bm = it; l.countDown() }
+            l.await(5, TimeUnit.SECONDS)
+            if (bm != null) break
+            Thread.sleep(1100)
+        }
         val b = bm ?: return null
         val size = "${b.width}x${b.height}"
         val sc = if (maxW > 0 && b.width > maxW) Bitmap.createScaledBitmap(b, maxW, b.height * maxW / b.width, true) else b
