@@ -1342,7 +1342,7 @@ async function cmd(c,args){
 function key(k){if(k)cmd('key',{key:k})}
 function typeText(){let t=document.getElementById('txt'); if(t.value){cmd('type',{text:t.value}); t.value=''}}
 function gotoStep(){let n=prompt('Go to step number:'); if(n)cmd('goto_step',{n:+n})}
-function runStep(){let n=prompt('Run which step once? (in the open sequence)\nA number like 3 - or 3.2 for sub-step 2 of group 3. A group runs all its sub-steps.');
+function runStep(){let n=prompt('Run which step once? (in the open sequence)\\nA number like 3 - or 3.2 for sub-step 2 of group 3. A group runs all its sub-steps.');
  if(!n)return;const p=String(n).trim().split('.').map(x=>parseInt(x,10));
  if(p.some(x=>!(x>0)))return alert('Write a step number like 3 or 3.2');cmd('run_step',{path:p,one_based:true})}
 async function toggleLive(){live=!live; await api('/live',{method:'POST',
