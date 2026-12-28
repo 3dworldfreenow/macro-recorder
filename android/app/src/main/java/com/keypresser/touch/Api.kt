@@ -94,12 +94,16 @@ object Api {
                 .put("links", JSONArray()).put("hide", false))
     }
 
+    @Volatile private var appsCache: JSONArray? = null
+    @Volatile private var appsT = 0L
     private fun apps(): JSONArray {
+        appsCache?.let { if (System.currentTimeMillis() - appsT < 60000) return it }
         val pm = ctx.packageManager
         val it = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
         val out = pm.queryIntentActivities(it, 0).map { ri -> ri.activityInfo.packageName to ri.loadLabel(pm).toString() }
             .distinctBy { p -> p.first }.sortedBy { p -> p.second.lowercase() }
         return JSONArray().also { a -> out.forEach { (p, l) -> a.put(JSONArray().put(p).put(l)) } }
+            .also { appsCache = it; appsT = System.currentTimeMillis() }
     }
 
     private fun get(path: String, q: Map<String, String>): JSONObject = when (path) {

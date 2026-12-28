@@ -15,12 +15,12 @@ adb shell dumpsys accessibility | grep -i keypresser | head -5
 # main screen with the test sequence loaded
 IMP=$(base64 -w0 android/test/seq_settings.json)
 adb shell am start -n $PKG/.MainActivity --es kp_import_b64 "$IMP"
-sleep 6
+sleep 12
 adb exec-out screencap -p > $OUT/1_main.png
 
 # the step editor
 adb shell am start -n $PKG/.MainActivity --ez kp_open_editor true --ei kp_editor_index 1
-sleep 4
+sleep 5
 adb exec-out screencap -p > $OUT/2_step_editor.png
 adb shell input keyevent KEYCODE_BACK
 sleep 2
