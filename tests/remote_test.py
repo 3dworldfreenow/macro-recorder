@@ -264,7 +264,12 @@ time.sleep(1.5)
 a2, _ = cmd("run_step", step={"type": "wait", "amin": 1, "amax": 1})
 check(not a2.get("ok"), f"no second run while one runs ({a2.get('msg')})")
 cmd("stop")
+time.sleep(2.5)
 wait_for(lambda: state()["state"] == "stopped", 20, "stopped")
+# back to how the next checks expect it: the sequence running (window hidden)
+cmd("start")
+wait_for(lambda: state()["state"] == "running", 20, "running again")
+time.sleep(2)
 
 print("6) remote keyboard + click into the test window")
 subprocess.call(["powershell", "-NoProfile", "-Command",
