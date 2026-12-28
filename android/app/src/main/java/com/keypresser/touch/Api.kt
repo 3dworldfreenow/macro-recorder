@@ -248,7 +248,7 @@ object Api {
             "test_step_data" -> {
                 if (run) return busy()
                 val st = try { K.validateStep(c.optJSONObject("step") ?: JSONObject()) } catch (e: IllegalArgumentException) { return no("✖ ${e.message}") }
-                st.put("amin", 0).put("amax", 0)
+                if (st.optString("type") != "wait") st.put("amin", 0).put("amax", 0)
                 val seq = JSONObject().put("name", "Test").put("loops", "1").put("steps", JSONArray().put(st))
                 main.post { activity?.startRun(seq, true) ?: Engine.start(ctx, seq, true, 1) }
                 return ok("▶ Testing this step…")
@@ -257,7 +257,7 @@ object Api {
                 if (run) return busy()
                 val l = Proj.list(Proj.steps())
                 if (i !in l.indices) return no("")
-                val st = K.copy(l[i]).put("amin", 0).put("amax", 0)
+                val st = K.copy(l[i]).also { if (it.optString("type") != "wait") it.put("amin", 0).put("amax", 0) }
                 val seq = JSONObject().put("name", Proj.seq().optString("name")).put("loops", "1").put("steps", JSONArray().put(st))
                 main.post { activity?.startRun(seq, true) ?: Engine.start(ctx, seq, true, 1) }
                 return ok("▶ Testing step ${i + 1}…")

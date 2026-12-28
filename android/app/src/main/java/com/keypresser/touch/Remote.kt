@@ -398,7 +398,7 @@ object Remote {
                     }
                 }
                 val s2 = try { K.validateStep(K.copy(st!!)) } catch (e: IllegalArgumentException) { return false to "✖ ${e.message}" }
-                s2.put("amin", 0).put("amax", 0)
+                if (s2.optString("type") != "wait") s2.put("amin", 0).put("amax", 0)
                 val seq = JSONObject().put("name", "Test").put("loops", "1").put("steps", JSONArray().put(s2))
                 val d = c.optInt("delay", 1).coerceIn(0, 30)
                 onMain {

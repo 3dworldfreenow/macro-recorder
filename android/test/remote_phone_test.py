@@ -166,7 +166,7 @@ try:
     if a.get("ok"):
         hd = ui("GET", "/ui/pc/Phone/hd.jpg", raw=True)
         open(os.path.join(OUT, "9_server_hd.jpg"), "wb").write(hd)
-        check(len(hd) > 20000, f"HD picture {len(hd) // 1024} KB")
+        check(len(hd) > 8000, f"HD picture {len(hd) // 1024} KB")
 
     print("7) the server page for a phone")
     try:

@@ -5835,7 +5835,8 @@ class StepDialog(Dialog):
         except ValueError as e:
             messagebox.showerror("KeyPresser", str(e), parent=self)
             return
-        st["amin"] = st["amax"] = 0
+        if st.get("type") != "wait":
+            st["amin"] = st["amax"] = 0
         self.withdraw()
         app._launch(lambda: app.work_sequence(
             {"steps": [st], "loops": 1, "delay": 1}, test=True))
@@ -7819,7 +7820,8 @@ class App:
                 st = validate_step(c.get("step"))
             except ValueError as e:
                 return False, f"✖ {e}"
-            st["amin"] = st["amax"] = 0
+            if st.get("type") != "wait":
+                st["amin"] = st["amax"] = 0
             self._launch(lambda: self.work_sequence(
                 {"steps": [st], "loops": 1, "delay": 1}, test=True))
             return True, "▶ Testing this step…"
@@ -8231,7 +8233,8 @@ class App:
                 st = validate_step(json.loads(json.dumps(st)))
             except ValueError as e:
                 return False, f"✖ {e}"
-            st["amin"] = st["amax"] = 0
+            if st.get("type") != "wait":
+                st["amin"] = st["amax"] = 0
             self._launch(lambda: self.work_sequence(
                 {"steps": [st], "loops": 1,
                  "delay": max(0, min(30, fnum(c.get("delay"), 1)))},
@@ -9405,7 +9408,8 @@ class App:
         if i is None or self.running():
             return
         st = dict(self.steps[i])
-        st["amin"] = st["amax"] = 0
+        if st.get("type") != "wait":
+            st["amin"] = st["amax"] = 0
         self._launch(lambda: self.work_sequence(
             {"steps": [st], "loops": 1, "delay": 1}, test=True))
 
