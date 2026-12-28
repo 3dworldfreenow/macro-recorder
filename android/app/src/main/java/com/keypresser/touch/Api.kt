@@ -84,7 +84,7 @@ object Api {
             .put("delay", Store.settings.optString("delay", "3")).put("running", run).put("paused", run && Engine.paused)
             .put("now", if (run) Engine.now else -1).put("rev", Engine.rev).put("status", Engine.status)
             .put("counts", Engine.counts).put("live", live).put("vars", vars)
-            .put("remote", JSONObject().put("on", false).put("connected", false).put("live", false))
+            .put("remote", JSONObject().put("on", Remote.on).put("connected", Remote.connected).put("live", Remote.live))
             .put("version", version).put("zoom", Store.settings.optDouble("web_zoom", 1.0))
             .put("bg_close", true).put("autostart", false).put("update", JSONObject.NULL).put("updating", JSONObject.NULL)
             .put("mode", "sequence").put("android", true)
@@ -139,8 +139,8 @@ object Api {
             }
             JSONObject().put("json", d.toString(2)).put("text", lines.joinToString("\n"))
         }
-        "/api/remote" -> JSONObject().put("url", "").put("token", "").put("on", false).put("keys", false)
-            .put("connected", false).put("err", "")
+        "/api/remote" -> JSONObject().put("url", Remote.url).put("token", Remote.token).put("on", Remote.cfg0().optBoolean("on"))
+            .put("keys", Remote.keys).put("connected", Remote.connected).put("err", Remote.err)
         "/api/meta" -> {
             val vars = (Proj.rawVars().keys + listOf("loop", "rep", "index", "read")).distinct().sortedBy { it.lowercase() }
             val seqNames = JSONArray()
@@ -325,6 +325,7 @@ object Api {
                 Proj.data.put("seqs", Proj.array(l)).put("cur", 0); Proj.save(); Engine.rev++
                 return ok("Deleted")
             }
+            "remote_save" -> { Remote.save(c); return ok("✔ Saved") }
             "web_zoom" -> { Store.settings.put("web_zoom", c.optDouble("value", 1.0).coerceIn(0.7, 1.6)); Store.saveSettings(); return ok() }
             "accessibility" -> { main.post { activity?.openAccessibility() }; return ok() }
             "set_mode", "set_timer", "classic", "keyboard", "autostart", "bg_close", "record", "seq_list" -> return ok()
@@ -409,6 +410,10 @@ object Api {
             "models" -> Thread {
                 try { jobs[id] = JSONObject().put("done", true).put("models", JSONArray(Engine.models(null))) }
                 catch (e: Exception) { jobs[id] = JSONObject().put("done", true).put("error", e.message) }
+            }.start()
+            "remote_test" -> Thread {
+                val (o, m) = Remote.test(c.optString("url"), c.optString("token"))
+                jobs[id] = JSONObject().put("done", true).put("ok", o).put("msg", m)
             }.start()
             "gemini_key" -> jobs[id] = JSONObject().put("done", true).put("gemini", Store.settings.optString("gemini_key").isNotEmpty())
             else -> jobs[id] = JSONObject().put("done", true).put("error", "not on Android yet")

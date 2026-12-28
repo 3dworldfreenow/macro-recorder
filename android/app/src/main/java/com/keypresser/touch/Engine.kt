@@ -34,6 +34,7 @@ object Engine {
     var appCtx: Context? = null
     private val main = Handler(Looper.getMainLooper())
     private val picked = HashMap<String, MutableList<Pair<Int, Int>>>()   // Find "random" memory
+    @Volatile var startedAt = 0.0
     var onStart: (() -> Unit)? = null
     var onDone: ((String) -> Unit)? = null
 
@@ -45,7 +46,7 @@ object Engine {
     fun start(ctx: Context, only: JSONObject? = null, test: Boolean = false, delay: Int? = null) {
         if (running) return
         appCtx = ctx.applicationContext
-        stopFlag = false; paused = false; running = true
+        stopFlag = false; paused = false; running = true; startedAt = System.currentTimeMillis() / 1000.0
         read = null; liveStep = ""; liveDesc = ""; cd = null; rev++
         Thread({ Run(ctx.applicationContext, only, test, delay).go() }, "KeyPresser run").start()
     }
@@ -583,7 +584,32 @@ object Engine {
         fun hits(st: JSONObject, mode: String, kw: String): List<KPService.Hit> {
             val s = svc() ?: return emptyList()
             val a = area(st)
-            return s.visibleTexts().filter { inArea(it.rect, a) && K.kwMatch(mode, kw, it.text) }
+            val found = s.visibleTexts().filter { inArea(it.rect, a) && K.kwMatch(mode, kw, it.text) }
+            return tighten(s, found, mode, kw)
+        }
+
+        /** 'Contains' also matches big boxes (a whole mail) whose text has the
+         *  phrase inside - tapping their middle misses. Keep the smallest, and
+         *  in a long text tap the phrase's own spot. */
+        fun tighten(s: KPService, found: List<KPService.Hit>, mode: String, kw: String): List<KPService.Hit> {
+            if (mode == "equals" || found.size == 0) return found
+            val small = found.filter { m -> found.none { o -> o !== m && m.rect.contains(o.rect) &&
+                o.rect.width().toLong() * o.rect.height() < m.rect.width().toLong() * m.rect.height() } }
+            val words = K.kwList(kw)
+            val longest = words.maxOfOrNull { it.length } ?: 0
+            val out = mutableListOf<KPService.Hit>()
+            for (m in small) {
+                if (m.text.length <= longest + 25 || m.node == null) { out += m; continue }
+                var spot: Rect? = null
+                for (w in words) {
+                    val r = if (mode == "regex") (try { Regex(kw, RegexOption.IGNORE_CASE).find(m.text)?.range } catch (e: Exception) { null })
+                        else m.text.indexOf(w, ignoreCase = true).let { i -> if (i >= 0) i until i + w.length else null }
+                    if (r != null) { spot = s.spotOf(m.node, r.first, r.last + 1); if (spot != null) break }
+                }
+                // a long text with no exact spot is still tapped on its own box
+                out += if (spot != null) KPService.Hit(m.text, spot, m.node) else m
+            }
+            return out
         }
 
         fun choose(ms0: List<KPService.Hit>, st: JSONObject, pid: String): KPService.Hit? {

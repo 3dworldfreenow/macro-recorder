@@ -25,11 +25,40 @@ class KPService : AccessibilityService() {
         var inst: KPService? = null
     }
 
-    data class Hit(val text: String, val rect: Rect)
+    data class Hit(val text: String, val rect: Rect, val node: AccessibilityNodeInfo? = null)
 
     override fun onServiceConnected() {
         super.onServiceConnected()
         inst = this
+        // the service starts with the phone - so does the server connection
+        try { Store.init(this); Remote.ensure(applicationContext) } catch (_: Exception) {}
+    }
+
+    /** Full screen size in pixels (as in screen pictures). */
+    fun rootSize(): Pair<Int, Int>? = try {
+        val wm = getSystemService(Context.WINDOW_SERVICE) as android.view.WindowManager
+        if (Build.VERSION.SDK_INT >= 30) wm.currentWindowMetrics.bounds.let { it.width() to it.height() }
+        else { val m = android.util.DisplayMetrics(); @Suppress("DEPRECATION") wm.defaultDisplay.getRealMetrics(m); m.widthPixels to m.heightPixels }
+    } catch (e: Exception) { null }
+
+    /** 📸 A picture of the screen (Android 11+). */
+    fun shot(done: (android.graphics.Bitmap?) -> Unit) {
+        if (Build.VERSION.SDK_INT < 30) { done(null); return }
+        try {
+            takeScreenshot(android.view.Display.DEFAULT_DISPLAY, mainExecutor,
+                object : TakeScreenshotCallback {
+                    override fun onSuccess(r: ScreenshotResult) {
+                        val hb = r.hardwareBuffer
+                        val bm = try {
+                            android.graphics.Bitmap.wrapHardwareBuffer(hb, r.colorSpace)
+                                ?.copy(android.graphics.Bitmap.Config.ARGB_8888, false)
+                        } catch (e: Exception) { null }
+                        hb.close()
+                        done(bm)
+                    }
+                    override fun onFailure(code: Int) { done(null) }
+                })
+        } catch (e: Exception) { done(null) }
     }
 
     override fun onDestroy() {
@@ -126,11 +155,33 @@ class KPService : AccessibilityService() {
                 if (t.isNotBlank() && n.isVisibleToUser) {
                     val rect = Rect()
                     n.getBoundsInScreen(rect)
-                    if (rect.width() > 0 && rect.height() > 0) out.add(Hit(t.trim(), rect))
+                    if (rect.width() > 0 && rect.height() > 0) out.add(Hit(t.trim(), rect, n))
                 }
             }
         }
         return out.sortedWith(compareBy({ it.rect.top / 12 }, { it.rect.left }))
+    }
+
+    /** Where characters [start, end) of a text node are on screen (Android 8+). */
+    fun spotOf(n: AccessibilityNodeInfo, start: Int, end: Int): Rect? {
+        if (Build.VERSION.SDK_INT < 26 || end <= start) return null
+        return try {
+            val key = AccessibilityNodeInfo.EXTRA_DATA_TEXT_CHARACTER_LOCATION_KEY
+            if (n.availableExtraData?.contains(key) != true) return null
+            val args = Bundle()
+            args.putInt(AccessibilityNodeInfo.EXTRA_DATA_TEXT_CHARACTER_LOCATION_ARG_START_INDEX, start)
+            args.putInt(AccessibilityNodeInfo.EXTRA_DATA_TEXT_CHARACTER_LOCATION_ARG_LENGTH, end - start)
+            if (!n.refreshWithExtraData(key, args)) return null
+            @Suppress("DEPRECATION")
+            val arr = n.extras.getParcelableArray(key) ?: return null
+            var u: android.graphics.RectF? = null
+            for (p in arr) {
+                val r = p as? android.graphics.RectF ?: continue
+                if (r.width() <= 0f) continue
+                if (u == null) u = android.graphics.RectF(r) else u.union(r)
+            }
+            u?.let { Rect(it.left.toInt(), it.top.toInt(), it.right.toInt(), it.bottom.toInt()) }
+        } catch (e: Exception) { null }
     }
 
     fun screenText(): String = visibleTexts().joinToString("\n") { it.text }

@@ -71,5 +71,9 @@ check "8 link (ok|fail)" "link step ran"
 check "9 key Home" "pressed Home"
 check " done" "sequence finished"
 if grep -q "stopped" run_log.txt; then echo "FAIL sequence stopped early"; fail=1; fi
+
+echo "=== stage 2: phone <-> server ==="
+python3 android/test/remote_phone_test.py || fail=1
+adb exec-out screencap -p > $OUT/11_after_server_test.png
 if [ $fail -eq 0 ]; then echo "ANDROID TEST PASSED"; else echo "ANDROID TEST FAILED"; fi
 exit $fail

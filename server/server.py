@@ -438,6 +438,7 @@ def summary(name):
             "counts": s.get("counts", {}), "projects": s.get("projects", []),
             "keys_allowed": bool(s.get("keys_allowed")),
             "version": s.get("version", ""), "pc": s.get("pc", ""),
+            "android": bool(s.get("android")),
             "shot_time": st["shot_time"], "log": st["log"][-60:],
             "started": s.get("started", 0),
             "stream": s.get("stream", {}),
@@ -1223,14 +1224,20 @@ transform:translate(-50%,-50%)}
    <button onclick="hdFull()">🔍 100%</button><a id=hddl2 style="background:#16a34a;color:#fff;padding:7px 12px;border-radius:10px;text-decoration:none">⬇ Download</a>
    <button id=hdback onclick="hdBack()">▶ Back to live</button></div>
   <div class=muted id=clickinfo></div></div>
- <div class=card><div class=row><b>📷 Step pictures</b><span class=muted id=spinfo></span><span style="flex:1"></span>
+ <div class="card pconly"><div class=row><b>📷 Step pictures</b><span class=muted id=spinfo></span><span style="flex:1"></span>
    <select id=spmode onchange="spSet(this.value)" style="padding:6px;border-radius:8px">
     <option value=off>Off</option><option value=fail>When a step fails</option><option value=every>After every step</option></select>
    <button onclick="spClear()" title="Delete all step pictures">🗑</button></div>
   <div class=muted style="margin-top:4px">KeyPresser sends a small picture of the screen with the step name - see what happened even when you were not watching.</div>
   <div id=spgrid style="display:grid;grid-template-columns:repeat(auto-fill,minmax(160px,1fr));gap:8px;margin-top:8px;max-height:520px;overflow:auto"></div></div>
  <div class=card><b>⌨ Remote keyboard</b> <span id=kbinfo class=muted></span>
-  <div class=keys>
+  <div class="keys phoneonly" style="display:none">
+   <button onclick="key('Back')">◀ Back</button><button onclick="key('Home')">● Home</button>
+   <button onclick="key('Recent apps')">▦ Recent</button><button onclick="key('enter')">Enter</button>
+   <button onclick="key('backspace')">⌫</button><button onclick="key('up')">⬆ Scroll up</button>
+   <button onclick="key('down')">⬇ Scroll down</button><button onclick="key('Notifications')">🔔</button>
+  </div>
+  <div class="keys pconly">
    <button onclick="key('enter')">Enter</button><button onclick="key('tab')">Tab</button>
    <button onclick="key('esc')">Esc</button><button onclick="key('backspace')">⌫</button>
    <button onclick="key('up')">↑</button><button onclick="key('down')">↓</button>
@@ -1251,13 +1258,13 @@ transform:translate(-50%,-50%)}
   <button class=stop onclick="cmd('stop')">⏹ Stop</button>
   <button onclick="cmd('pause')">⏸ Pause</button><button onclick="cmd('resume')">⏯ Resume</button>
   <button onclick="cmd('restart_project')">🔁 Restart project</button>
-  <button onclick="cmd('skip_step')">⏭ Skip step</button>
-  <button onclick="cmd('next_loop')">🔄 Next loop</button>
-  <button onclick="gotoStep()">↩ Go to step…</button>
-  <button onclick="if(confirm('Restart KeyPresser on this PC?'))cmd('restart_app')">♻ Restart app</button>
+  <button class=pconly onclick="cmd('skip_step')">⏭ Skip step</button>
+  <button class=pconly onclick="cmd('next_loop')">🔄 Next loop</button>
+  <button class=pconly onclick="gotoStep()">↩ Go to step…</button>
+  <button class=pconly onclick="if(confirm('Restart KeyPresser on this PC?'))cmd('restart_app')">♻ Restart app</button>
   <button onclick="guestDlg()">🔗 Guest link</button>
   <button style="background:#ffe4e6;color:#be123c" onclick="delPc(NAME)">🗑 Delete PC</button>
-  <button id=updb onclick="if(confirm('Update KeyPresser on this PC to the newest version? It closes and opens again.'))cmd('update_app')">⬆ Update app</button>
+  <button id=updb class=pconly onclick="if(confirm('Update KeyPresser on this PC to the newest version? It closes and opens again.'))cmd('update_app')">⬆ Update app</button>
   </div><div style="display:flex;gap:6px;margin-top:8px">
   <select id=proj style="flex:1"></select>
   <button class=main onclick="cmd('open_project',{name:document.getElementById('proj').value})">📁 Open & start</button></div>
@@ -1348,6 +1355,10 @@ async function tick(){
  try{ S=await api('/state'+(live&&!document.hidden?'?live=1':''));}catch(e){return}
  if(!cfgDone&&S.shot_cfg){cfgDone=true;const c=S.shot_cfg,v=(c.smart?'s':'')+c.every,sel=document.getElementById('every');
   for(const o of sel.options)if(Math.abs(parseFloat(o.value.replace('s',''))-c.every)<0.001&&o.value.startsWith('s')==!!c.smart)sel.value=o.value}
+ if(S.android!==window._andr){window._andr=S.android;
+  document.querySelectorAll('.pconly').forEach(e=>e.style.display=S.android?'none':'');
+  document.querySelectorAll('.phoneonly').forEach(e=>e.style.display=S.android?'':'none');
+  document.getElementById('combo').parentNode.style.display=S.android?'none':'flex'}
  const st=S.online?S.state:'offline';
  document.getElementById('badge').innerHTML=`<span class="dot ${st}"></span>${st}`;
  document.getElementById('head').textContent=(S.project||'-')+(S.sequence?'  ·  '+S.sequence:'')+(S.loop?'  ·  loop '+S.loop:'');

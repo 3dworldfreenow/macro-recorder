@@ -25,6 +25,13 @@ jobs:
         run: gradle assembleDebug --no-daemon --stacktrace
       - name: Copy APK
         run: cp android/app/build/outputs/apk/debug/app-debug.apk KeyPresser.apk
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Server for the phone test
+        run: |
+          pip install flask waitress playwright
+          python -m playwright install --with-deps chromium
       - name: Enable KVM
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
@@ -53,4 +60,5 @@ jobs:
           files: |
             KeyPresser.apk
             android-shots/*.png
+            android-shots/*.jpg
             run_log.txt

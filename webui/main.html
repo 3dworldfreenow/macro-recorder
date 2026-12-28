@@ -29,7 +29,7 @@ header:after{content:"";position:absolute;left:0;right:0;bottom:-4px;height:4px;
 background:linear-gradient(90deg,#4f46e5,#7c3aed,#db2777,#f97316)}
 header .logo{font-weight:800;font-size:18px;letter-spacing:.2px;margin-right:4px}
 .hbtn{background:#ffffff1f;color:#fff;padding:8px 12px}
-html.android #modeseg,html.android #cloud,html.android .btn-rec,html.android #updbtn{display:none!important}
+html.android #modeseg,html.android .btn-rec,html.android #updbtn{display:none!important}
 #accbar{display:none;background:#fff7ed;color:#9a3412;border:1px solid #fed7aa;border-radius:12px;padding:10px 12px;margin:8px 10px 0;font-size:14px}
 header{position:sticky;top:0;z-index:20}
 .hbtn.hstart{font-weight:800;min-width:96px;box-shadow:0 2px 10px #0003}
@@ -698,11 +698,11 @@ async function scApply(){const r=await cmd('script_apply',{what:SC.what,text:$('
 // ---- connect (server)
 let RC={};
 async function connectDlg(){RC=await GET('/api/remote');drawConnect()}
-function drawConnect(msg){dlg('☁ Connect to your server',`<div class="hint" style="color:var(--mute)">Your server shows this PC and can start / stop / restart KeyPresser, and see the screen in ⚡ Live.</div>
+function drawConnect(msg){const PC=ANDROID?'phone':'PC';dlg('☁ Connect to your server',`<div class="hint" style="color:var(--mute)">Your server shows this ${PC} and can start / stop KeyPresser, and see the screen in ⚡ Live.${ANDROID?' Make a new PC on the server for this phone and paste its token here.':''}</div>
   ${F('Server address',`<input class="in w" value="${esc(RC.url||'')}" placeholder="https://kp.yourserver.com" oninput="RC.url=this.value">`)}
-  ${F('This PC’s token',`<input class="in w" type="password" id="rctok" value="${esc(RC.token||'')}" oninput="RC.token=this.value"><button class="mini" onclick="const e=$('rctok');e.type=e.type=='password'?'text':'password'">👁</button>`)}
+  ${F(ANDROID?'This phone’s token':'This PC’s token',`<input class="in w" type="password" id="rctok" value="${esc(RC.token||'')}" oninput="RC.token=this.value"><button class="mini" onclick="const e=$('rctok');e.type=e.type=='password'?'text':'password'">👁</button>`)}
   <div class="tog ${RC.on?'on':''}" onclick="RC.on=!RC.on;drawConnect()"><i></i>Connected (send status, accept commands)</div>
-  <div class="tog ${RC.keys?'on':''}" onclick="RC.keys=!RC.keys;drawConnect()"><i></i>Allow remote keyboard &amp; click (from ⚡ Live)</div>
+  <div class="tog ${RC.keys?'on':''}" onclick="RC.keys=!RC.keys;drawConnect()"><i></i>${ANDROID?'Allow remote taps &amp; typing (from ⚡ Live)':'Allow remote keyboard &amp; click (from ⚡ Live)'}</div>
   <div style="margin-top:8px">${msg||(RC.connected?'<span style="color:var(--ok)">🟢 connected now</span>':RC.err?`<span style="color:var(--bad)">✖ ${esc(RC.err)}</span>`:'')}</div>`,
   `<button class="mini" onclick="rcTest()">✔ Test connection</button><button class="cancel" onclick="closeDlg()">Cancel</button><button class="ok" onclick="cmd('remote_save',RC).then(closeDlg)">✔ Save</button>`)}
 async function rcTest(){drawConnect('⏳ connecting…');const r=await job('remote_test',{url:RC.url,token:RC.token});

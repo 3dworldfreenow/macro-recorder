@@ -39,7 +39,8 @@ class MainActivity : Activity() {
         Api.ctx = applicationContext
         Api.activity = this
         Api.version = try { packageManager.getPackageInfo(packageName, 0).versionName ?: "2.0" } catch (e: Exception) { "2.0" }
-        Engine.onDone = { _ -> }
+        Engine.onDone = { _ -> Remote.poke() }
+        Remote.ensure(applicationContext)
         window.addFlags(WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS)
         WebView.setWebContentsDebuggingEnabled(true)
         web = WebView(this)
@@ -145,6 +146,7 @@ window.fetch=function(u,o){u=String(u);if(u.startsWith('/api/')){const m=(o&&o.m
         if (i.getBooleanExtra("kp_log", false)) {
             val f = File(filesDir, "run_log.txt"); f.delete(); Engine.logFile = f
         }
+        i.getStringExtra("kp_remote_b64")?.let { decode(it)?.let { d -> Remote.save(d) } }
         i.getStringExtra("kp_import_b64")?.let { decode(it)?.let { d -> importTest(d) } }
         i.getStringExtra("kp_run_b64")?.let { s ->
             decode(s)?.let { d ->
