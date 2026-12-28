@@ -397,6 +397,7 @@ object Remote {
                 synchronized(Proj.lock) {
                     if (isSet) { Store.settings = d; Store.saveSettings(); Proj.open(d.optString("project", Proj.name)) }
                     else { f.parentFile?.mkdirs(); f.writeText(d.toString(1)); if (cur) Proj.open(Proj.name) }
+                    Unit
                 }
                 Engine.rev++
                 return true to (if (isNew) "saved - new project “${rel.substring(9, rel.length - 5)}”" else if (cur) "saved - loaded now" else "saved")
