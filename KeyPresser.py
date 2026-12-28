@@ -769,7 +769,8 @@ start "" "{exe}" {args}
     subprocess.Popen(["cmd", "/c", bat], creationflags=0x08000000,
                      close_fds=True, env=env)        # CREATE_NO_WINDOW
     return bat
-REMOTE = {"url": "", "token": "", "on": False, "keys": False}
+REMOTE = {"url": "", "token": "", "on": False, "keys": False,
+          "steppics": "off"}     # 📷 off / fail (when a step fails) / every
 
 
 REMOTE_CLOCK = {"off": 0.0}         # server time - this PC's time
@@ -7017,7 +7018,10 @@ class App:
             rm = s["remote"]
             REMOTE.update(url=rm.get("url", ""),
                           token=key_load(rm.get("token", "")),
-                          on=bool(rm.get("on")), keys=bool(rm.get("keys")))
+                          on=bool(rm.get("on")), keys=bool(rm.get("keys")),
+                          steppics=rm.get("steppics", "off")
+                          if rm.get("steppics") in ("off", "fail", "every")
+                          else "off")
             self._remote_loaded = True
         APP_REF[:] = [self]
         self.win_geom = s.get("win_geom", "")
@@ -7204,7 +7208,8 @@ class App:
                 "gemini_key": key_save(GEMINI["key"]),
                 "remote": {"url": REMOTE["url"],
                            "token": key_save(REMOTE["token"]),
-                           "on": REMOTE["on"], "keys": REMOTE["keys"]},
+                           "on": REMOTE["on"], "keys": REMOTE["keys"],
+                           "steppics": REMOTE.get("steppics", "off")},
                 "win_geom": self._normal_geom(),
                 "win_zoomed": self._is_zoomed(), "dlg_sizes": DIALOG_SIZES,
                 "pvars": self.pvars, "gvars": self.gvars}
@@ -7901,6 +7906,7 @@ class App:
                          for k, v in list(vs.items())[:60]},
                 "counts": dict(lv.get("counts") or {}),
                 "projects": self._plist, "keys_allowed": REMOTE["keys"],
+                "steppics": REMOTE.get("steppics", "off"),
                 "started": self.t_started,
                 "live": bool(self.remote and self.remote.live),
                 "stream": dict({k: round(v, 1) for k, v in
@@ -8118,6 +8124,15 @@ class App:
         """A command from the server (runs on the main thread)."""
         n = c.get("cmd")
         run = self.running()
+        if n == "steppics":
+            m_ = c.get("mode")
+            if m_ not in ("off", "fail", "every"):
+                return False, "mode must be off, fail or every"
+            REMOTE["steppics"] = m_
+            self._save_settings()
+            return True, {"off": "📷 step pictures off",
+                          "fail": "📷 a picture when a step fails",
+                          "every": "📷 a picture after every step"}[m_]
         if n == "update_app":
             if not getattr(sys, "frozen", False):
                 return False, "not an .exe"
@@ -10079,7 +10094,36 @@ class App:
             self.q.put(("seqswitch", saved["cur"]))
         return None
 
+    def step_pic(self, label, ok=True):
+        """📷 Send a small picture of the screen to the server for the
+        step-pictures timeline (in the background, never slows the run)."""
+        mode = REMOTE.get("steppics", "off")
+        rc = getattr(self, "remote", None)
+        if mode == "off" or not (REMOTE["on"] and rc and rc.connected):
+            return
+        if mode == "fail" and ok:
+            return
+        if getattr(self, "_pic_busy", False):
+            return                               # one at a time
+        self._pic_busy = True
+        proj = getattr(self, "project", "")
+
+        def work():
+            import urllib.parse as _up
+            try:
+                img, _ = screen_jpeg(960, 55)
+                q = _up.urlencode({"label": label[:200], "ok": int(bool(ok)),
+                                   "project": proj})
+                _rhttp("POST", "/api/steppic?" + q, raw=img, timeout=30,
+                       ctype="image/jpeg")
+            except Exception as e:
+                self.log(f"step picture not sent: {e}")
+            finally:
+                self._pic_busy = False
+        threading.Thread(target=work, daemon=True).start()
+
     def _halt(self, ctx, reason):
+        self.step_pic(f"⛔ {ctx.get('_label', '')} · {reason}", False)
         ctx["stop_reason"] = reason
         self.stop.set()
         return "stop"
@@ -10120,6 +10164,7 @@ class App:
             label = (f"{ctx['sname']} · loop {loop}/{ctx['total']} · step "
                      f"{sid}" + (f" · {nm}" if nm else ""))
             self.q.put(("status", label))
+            ctx["_label"], ctx["_ok"] = label, None
             self.q.put(("live", {
                 "step": f"📂 {ctx['sname']}  ·  Loop {loop}/{ctx['total']}  ·  "
                         f"Step {sid}" + (f"  ·  {nm}" if nm else ""),
@@ -10486,6 +10531,10 @@ class App:
             if gap > 0:
                 self.q.put(("status", f"{label} · waiting {gap:.1f}s"))
                 self.wait(gap, "wait before next step")
+            if REMOTE.get("steppics") == "every" and not ctx["test"]:
+                ok_ = ctx.get("_ok")
+                self.step_pic(("✔ " if ok_ else "✖ " if ok_ is False else "")
+                              + ctx.get("_label", label), ok_ is not False)
             if sig == "rjump" and not prefix:
                 continue                         # handled at the loop top
             if sig:
@@ -10512,6 +10561,12 @@ class App:
     def _branch(self, st, ok, ctx, steps, nxt, who):
         """Apply a Read / Find result. Returns (ret, sig, nxt): if ret is
         set, the step list must return it right away."""
+        ctx["_ok"] = bool(ok)
+        if not ok and REMOTE.get("steppics") == "fail":
+            self.step_pic(f"✖ {ctx.get('_label', '')} · {who}: "
+                          + {"Read": "no match", "Find": "not found",
+                             "Count": "check failed", "AI": "no reply",
+                             "If": "no"}.get(who, "no"), False)
         sp = st.get("yes_set" if ok else "no_set")
         if sp and sp.get("var"):
             self.apply_set(ctx, sp["var"], sp.get("op", "="),

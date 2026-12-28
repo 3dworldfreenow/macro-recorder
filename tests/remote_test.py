@@ -198,6 +198,16 @@ import io as _io
 _w, _h = _I.open(_io.BytesIO(hd)).size
 print(f"     📸 HD: {a.get('msg')} · {_w}x{_h}")
 check(a.get("ok") and _w >= 1000, f"📸 HD picture is full size ({_w}x{_h})")
+a, _ = cmd("steppics", mode="every")
+check(a.get("ok"), f"📷 step pictures on ({a.get('msg')})")
+cmd("start")
+time.sleep(8)
+cmd("stop")
+time.sleep(1)
+pics = json.loads(op.open(B + "/ui/pc/PC-1/steppics", timeout=10).read())["pics"]
+print("     📷", [p_["label"][:50] for p_ in pics[:4]])
+check(len(pics) >= 2, f"📷 a picture after each step arrived ({len(pics)})")
+cmd("steppics", mode="off")
 tick.kill()
 cmd("shot", every=1)
 

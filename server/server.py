@@ -42,7 +42,7 @@ ONLINE_SECS = 45      # no heartbeat for this long = offline
 APP_CMDS = {"start", "stop", "pause", "resume", "restart_project",
             "open_project", "restart_app", "skip_step", "goto_step",
             "next_loop", "set_var", "shot", "get_terms", "update_app",
-            "check_update", "get_file", "put_file"}
+            "check_update", "get_file", "put_file", "steppics"}
 KEY_CMDS = {"key", "type", "click", "scroll"}          # need "allow remote keyboard"
 
 app = Flask(__name__)
@@ -310,6 +310,26 @@ def api_hd(name):
     return jsonify(ok=True)
 
 
+@app.post("/api/steppic")
+@pc_auth
+def api_steppic(name):
+    """📷 A small picture after a step (or when a step failed)."""
+    data = request.get_data()
+    if not data or len(data) > 3_000_000:
+        return jsonify(error="bad image"), 400
+    with LOCK:
+        st = pc_state(name)
+        sp = st.setdefault("steppics", [])
+        st["steppic_id"] = st.get("steppic_id", 0) + 1
+        sp.append({"id": st["steppic_id"], "t": time.time(),
+                   "label": request.args.get("label", "")[:200],
+                   "ok": request.args.get("ok", "1") == "1",
+                   "project": request.args.get("project", "")[:80],
+                   "data": data})
+        del sp[:-150]                          # keep the newest 150
+    return jsonify(ok=True)
+
+
 @app.post("/api/smart")
 @pc_auth
 def api_smart(name):
@@ -421,6 +441,7 @@ def summary(name):
             "shot_time": st["shot_time"], "log": st["log"][-60:],
             "started": s.get("started", 0),
             "stream": s.get("stream", {}),
+            "steppics": s.get("steppics", ""),
             "fps": round(len([t for t in st.get("frames", [])
                               if t > time.time() - 2]) / 2.0, 1),
             "kbs": round(sum(n for t, n in st.get("bytes", [])
@@ -949,6 +970,44 @@ def ui_settings():
     return jsonify(SRV_SET)
 
 
+@app.route("/ui/pc/<name>/steppics", methods=["GET", "DELETE"])
+@login_required
+def ui_steppics(name):
+    pc_by_name(name)
+    with LOCK:
+        st = pc_state(name)
+        if request.method == "DELETE":
+            st["steppics"] = []
+            return jsonify(ok=True)
+        after = int(request.args.get("after", 0) or 0)
+        out = [dict({k: p[k] for k in ("id", "t", "label", "ok",
+                                       "project")},
+                    kb=len(p["data"]) // 1024)
+               for p in st.get("steppics", []) if p["id"] > after]
+    r = jsonify(pics=out[::-1])
+    r.headers["Cache-Control"] = "no-store"
+    return r
+
+
+@app.get("/ui/pc/<name>/steppic/<int:pid>.jpg")
+@login_required
+def ui_steppic(name, pid):
+    pc_by_name(name)
+    with LOCK:
+        p = next((x for x in pc_state(name).get("steppics", [])
+                  if x["id"] == pid), None)
+    if not p:
+        return jsonify(error="gone"), 404
+    r = Response(p["data"], mimetype="image/jpeg")
+    r.headers["Cache-Control"] = "max-age=3600"
+    if request.args.get("dl"):
+        fn = (f"{name} {time.strftime('%Y-%m-%d %H-%M-%S', time.localtime(p['t']))}"
+              ".jpg")
+        r.headers["Content-Disposition"] = ("attachment; filename*=UTF-8''" +
+                                            urllib.parse.quote(fn))
+    return r
+
+
 @app.get("/ui/pc/<name>/hd.jpg")
 @login_required
 def ui_hd(name):
@@ -1156,10 +1215,20 @@ transform:translate(-50%,-50%)}
    <option value=0.25>⚡ 4 per second</option><option value=0.5>2 per second</option>
    <option value=1 selected>every 1 s</option><option value=2>every 2 s</option>
    <option value=5>every 5 s</option><option value=0>only when it changes</option></select>
-  <button onclick="hdShot()" title="One sharp, full-size picture">📸 HD picture</button>
+  <button onclick="hdNow()" title="One sharp, full-size picture">📸 Now</button>
   <button class=main onclick="fsOpen()">⛶ Full screen</button></div><br>
   <img id=screen alt="No picture yet - turn on ⚡ Live or tap 📸 Now">
+  <div id=hdbar style="display:none;margin-top:6px;background:#eef2ff;border-radius:10px;padding:6px 10px;font-size:13px" class=row>
+   <b>📸 HD</b><span id=hdtxt class=muted></span><span style="flex:1"></span>
+   <button onclick="hdFull()">🔍 100%</button><a id=hddl2 style="background:#16a34a;color:#fff;padding:7px 12px;border-radius:10px;text-decoration:none">⬇ Download</a>
+   <button id=hdback onclick="hdBack()">▶ Back to live</button></div>
   <div class=muted id=clickinfo></div></div>
+ <div class=card><div class=row><b>📷 Step pictures</b><span class=muted id=spinfo></span><span style="flex:1"></span>
+   <select id=spmode onchange="spSet(this.value)" style="padding:6px;border-radius:8px">
+    <option value=off>Off</option><option value=fail>When a step fails</option><option value=every>After every step</option></select>
+   <button onclick="spClear()" title="Delete all step pictures">🗑</button></div>
+  <div class=muted style="margin-top:4px">KeyPresser sends a small picture of the screen with the step name - see what happened even when you were not watching.</div>
+  <div id=spgrid style="display:grid;grid-template-columns:repeat(auto-fill,minmax(160px,1fr));gap:8px;margin-top:8px;max-height:520px;overflow:auto"></div></div>
  <div class=card><b>⌨ Remote keyboard</b> <span id=kbinfo class=muted></span>
   <div class=keys>
    <button onclick="key('enter')">Enter</button><button onclick="key('tab')">Tab</button>
@@ -1234,7 +1303,7 @@ transform:translate(-50%,-50%)}
   <option value=s0.0334>🧩 30/s</option><option value=s0.0667>🧩 15/s</option><option value=s0.1>🧩 10/s</option>
   <option value=0.0334>30/s</option><option value=0.0667>15/s</option>
   <option value=0.1>10/s</option><option value=0.25>4/s</option><option value=1>1/s</option></select>
- <button onclick="hdShot()" title="One sharp, full-size picture">📸<span class=lbl> HD</span></button>
+ <button onclick="hdNow()" title="One sharp, full-size picture">📸<span class=lbl> Now</span></button>
  <button onclick="fsClose()">✕<span class=lbl> Exit</span></button></div>
  <div id=fskeys>
   <button class=m data-m=ctrl onclick="mod(this)">Ctrl</button><button class=m data-m=shift onclick="mod(this)">Shift</button>
@@ -1295,7 +1364,8 @@ async function tick(){
  const sel=document.getElementById('proj'); const cur=sel.value;
  if(sel.options.length!=(S.projects||[]).length){sel.innerHTML=(S.projects||[]).map(p=>`<option>${p}</option>`).join(''); if(cur)sel.value=cur}
  if(S.live&&!live){live=true;paint()} if(!S.live&&live&&S.online){}
- if(!live&&S.shot_time&&S.shot_time!=lastShot){lastShot=S.shot_time; img.src=B+'/shot.jpg?t='+lastShot;}
+ if(!spCfg&&S.steppics){spCfg=true;document.getElementById('spmode').value=S.steppics}
+ if(!live&&!hdOn()&&S.shot_time&&S.shot_time!=lastShot){lastShot=S.shot_time; img.src=B+'/shot.jpg?t='+lastShot;}
  const age=S.shot_time?Math.max(0,Date.now()/1000-S.shot_time):null;
  document.getElementById('shotinfo').textContent=age==null?'':(live?`${(streaming?S.fps:fps).toFixed(1)} ${isSmart()?'updates':'pictures'}/s · ${S.kbs||0} KB/s · `:'')+(age<1.5||(live&&isSmart())?'live':'picture '+Math.round(age)+' s old');
 }
@@ -1323,13 +1393,15 @@ async function smartStep(){
   if(bm.close)bm.close();SM.after=f.sid;drew=true}
  if(drew){smartShow();const now=Date.now();frames.push(now);frames=frames.filter(x=>now-x<3000);fps=frames.length/3;lastShot=Date.now()/1000}}
 function smartShow(){if(!SM.cv)return;if(SM.busy){SM.again=true;return}SM.busy=true;
- SM.cv.toBlob(b=>{SM.busy=false;if(b){if(SM.old)URL.revokeObjectURL(SM.old);SM.old=SM.url;SM.url=URL.createObjectURL(b);img.src=SM.url}
+ SM.cv.toBlob(b=>{SM.busy=false;if(b&&!hdOn()){if(SM.old)URL.revokeObjectURL(SM.old);SM.old=SM.url;SM.url=URL.createObjectURL(b);img.src=SM.url}
   if(SM.again){SM.again=false;smartShow()}},'image/jpeg',0.93)}
 function useStream(){ // 10+ pictures per second: one MJPEG stream
  if(live&&!isSmart()&&every()>0&&every()<=0.1){ if(!streaming){streaming=true; img.src=B+'/stream.mjpg?t='+Date.now();} return true}
  if(streaming){streaming=false; img.removeAttribute('src')} return false}
 async function screenLoop(){ if(looping)return; looping=true;
- while(live){ if(useStream()){await new Promise(r=>setTimeout(r,500));continue}
+ while(live){ if(hdOn()){await new Promise(r=>setTimeout(r,300));continue}
+  if(hdHold&&!hdOn()){hdHold=0;document.getElementById('hdbar').style.display='none'}
+  if(useStream()){await new Promise(r=>setTimeout(r,500));continue}
   if(isSmart()){try{await smartStep()}catch(e){await new Promise(r=>setTimeout(r,1000))}continue}
   try{
    const r=await fetch(B+'/shot.jpg?after='+(lastShot||0.001),{cache:'no-store'});
@@ -1455,7 +1527,44 @@ async function delPc(name){
  if(d.ok){alert('🗑 '+name+' is deleted');if(location.pathname!='/')location='/';else load()}
  else alert('✖ '+(d.error||'not deleted'))}
 
-// ---------- 📸 HD picture
+// ---------- 📸 Now = one sharp HD picture, shown in the screen box
+let hdHold=0, hdUrl='';
+function hdOn(){return hdHold>Date.now()}
+async function hdNow(){const bar=document.getElementById('hdbar'),t=document.getElementById('hdtxt');
+ bar.style.display='flex';t.textContent=' ⏳ asking the PC for a sharp picture…';
+ const d=await api('/cmd',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({cmd:'shot',hd:true})});
+ let k=null;for(let i=0;i<90;i++){await new Promise(r=>setTimeout(r,i<20?300:1000));k=await api('/ack/'+d.id);if(k.id)break;k=null}
+ if(!k||!k.ok){t.textContent=' ✖ '+(k?k.msg:'the PC did not answer - is it online?');return}
+ hdUrl=B+'/hd.jpg?t='+Date.now();
+ hdHold=Date.now()+(live?20000:1e12); streaming=false;   // live waits 20 s
+ await new Promise(res=>{const pre=new Image();pre.onload=pre.onerror=res;pre.src=hdUrl});
+ img.src=hdUrl; document.getElementById('hddl2').href=B+'/hd.jpg?dl=1&t='+Date.now();
+ t.textContent=' '+k.msg+' · '+new Date().toLocaleTimeString()+(live?' · live again in 20 s':'');
+ document.getElementById('hdback').style.display=live?'':'none'}
+function hdBack(){hdHold=0;streaming=false;document.getElementById('hdbar').style.display='none';
+ if(!live&&S.shot_time){img.src=B+'/shot.jpg?t='+S.shot_time}}
+function hdFull(){if(!hdUrl)return;const bg=document.getElementById('hdbg');bg.style.display='flex';
+ const i=document.getElementById('hdimg');i.src=hdUrl;document.getElementById('hddl').href=B+'/hd.jpg?dl=1&t='+Date.now();
+ document.getElementById('hdopen').href=hdUrl;document.getElementById('hdinfo').textContent=document.getElementById('hdtxt').textContent;
+ if(!hdBig)hdZoom()}
+// ---------- 📷 step pictures
+let spLast=0, spPics=[];
+async function spLoad(){let d;try{d=await api('/steppics?after='+spLast)}catch(e){return}
+ if(d.pics&&d.pics.length){spPics=d.pics.concat(spPics).slice(0,150);spLast=Math.max(spLast,...d.pics.map(p=>p.id));spDraw()}}
+function spDraw(){const g=document.getElementById('spgrid');
+ g.innerHTML=spPics.map(p=>`<div onclick="spOpen(${p.id})" style="cursor:pointer;border:2px solid ${p.ok?'#e2e8f0':'#f43f5e'};border-radius:10px;overflow:hidden;background:#fff">
+  <img loading=lazy src="${B}/steppic/${p.id}.jpg" style="width:100%;display:block;aspect-ratio:16/9;object-fit:cover;background:#0f172a">
+  <div style="padding:4px 6px;font-size:11.5px;line-height:1.3"><b>${new Date(p.t*1000).toLocaleTimeString()}</b> ${(p.label||'').replace(/[<>&]/g,'')}</div></div>`).join('')
+  ||'<div class=muted>No step pictures yet.</div>';
+ document.getElementById('spinfo').textContent=spPics.length?' · '+spPics.length+' pictures':''}
+function spOpen(id){const p=spPics.find(x=>x.id==id);if(!p)return;const bg=document.getElementById('hdbg');bg.style.display='flex';
+ const u=B+'/steppic/'+id+'.jpg';document.getElementById('hdimg').src=u;document.getElementById('hdopen').href=u;
+ document.getElementById('hddl').href=u+'?dl=1';document.getElementById('hdinfo').textContent=' '+new Date(p.t*1000).toLocaleString()+' · '+(p.label||'')}
+async function spSet(m){const k=await cmd('steppics',{mode:m})}
+async function spClear(){if(!confirm('Delete all step pictures of this PC?'))return;await fetch(B+'/steppics',{method:'DELETE'});spPics=[];spDraw()}
+let spCfg=false;
+setInterval(()=>{if(!document.hidden)spLoad()},4000);spLoad();
+// ---------- 📸 HD viewer (zoom)
 let hdBig=false;
 async function hdShot(){const bg=document.getElementById('hdbg'),info=document.getElementById('hdinfo');
  if(document.fullscreenElement)document.exitFullscreen().catch(()=>{});
