@@ -207,6 +207,13 @@ jobs:
           python tests\editor_smoke.py
           if ($LASTEXITCODE -ne 0) { throw "a step window is broken" }
 
+      - name: Test Find 'Contains' clicks the phrase, not a big box
+        shell: pwsh
+        run: |
+          $env:PYTHONIOENCODING = "utf-8"
+          python tests\find_tight_test.py
+          if ($LASTEXITCODE -ne 0) { throw "find test failed" }
+
       - name: Test 🎲 group chance, If chance, rand() and 💬 ready replies
         shell: pwsh
         run: |

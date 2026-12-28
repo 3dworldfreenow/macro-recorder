@@ -2488,6 +2488,41 @@ def find_area(st):
             int(aw), int(ah))
 
 
+def _inside(a, b):
+    """Rect a lies inside rect b (and is smaller)."""
+    return (a[0] >= b[0] - 1 and a[1] >= b[1] - 1 and a[2] <= b[2] + 1
+            and a[3] <= b[3] + 1 and (a[2] - a[0]) * (a[3] - a[1])
+            < (b[2] - b[0]) * (b[3] - b[1]))
+
+
+def _uia_tighten(found, mode, kw, ocr=None):
+    """'Contains' also matches big boxes (the whole mail, a paragraph) whose
+    text has the phrase somewhere inside - clicking their middle misses.
+    Keep the smallest boxes, and for a box with much more text than the
+    phrase, find the phrase's own spot in it with OCR."""
+    if mode == "equals" or not found:
+        return found
+    small = [m for m in found
+             if not any(o is not m and _inside(o["rect"], m["rect"])
+                        for o in found)]
+    longest = max((len(k) for k in kw_list(kw)), default=0)
+    out = []
+    for m in small:
+        if len(_norm(m["text"])) <= longest + 25:
+            out.append(m)
+            continue
+        l, t, r, b = m["rect"]
+        try:
+            hits = ocr if ocr is not None else _ocr_matches(
+                _ocr_words(int(l), int(t), int(r - l), int(b - t)), mode, kw)
+        except Exception:
+            hits = []
+        if hits:
+            out += hits
+        # no spot found: drop this big box rather than click its middle
+    return out
+
+
 def _find_raw(method, mode, kw, area, whole):
     x0, y0, w, h = area
     order = {"uia": ["uia"], "ocr": ["ocr"]}.get(method, ["uia", "ocr"])
@@ -2495,8 +2530,10 @@ def _find_raw(method, mode, kw, area, whole):
     for m in order:
         try:
             if m == "uia":
-                found = _uia_find(x0, y0, w, h, whole,
-                                  lambda nm: bool(find_spans(mode, kw, nm)))
+                found = _uia_tighten(
+                    _uia_find(x0, y0, w, h, whole,
+                              lambda nm: bool(find_spans(mode, kw, nm))),
+                    mode, kw)
             else:
                 found = _ocr_matches(_ocr_words(x0, y0, w, h), mode, kw)
         except Exception as e:
