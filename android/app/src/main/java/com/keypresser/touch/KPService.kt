@@ -135,10 +135,42 @@ class KPService : AccessibilityService() {
 
     fun screenText(): String = visibleTexts().joinToString("\n") { it.text }
 
-    fun find(mode: String, keyword: String): List<Hit> =
-        visibleTexts().filter { Steps.matches(mode, keyword, it.text) }
-
     // ------------------------------------------------------------ typing
+    private fun focusedBox(): AccessibilityNodeInfo? {
+        for (r in roots()) r.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)?.let { return it }
+        var t: AccessibilityNodeInfo? = null
+        for (r in roots()) { walk(r, 0) { n -> if (t == null && n.isEditable && n.isVisibleToUser) t = n }; if (t != null) break }
+        return t
+    }
+
+    /** Enter / Send on the keyboard (Android 11+). */
+    fun imeEnter(): Boolean {
+        val t = focusedBox() ?: return false
+        return if (Build.VERSION.SDK_INT >= 30) t.performAction(android.R.id.accessibilityActionImeEnter) else false
+    }
+
+    fun backspace(): Boolean {
+        val t = focusedBox() ?: return false
+        val now = t.text?.toString() ?: return false
+        if (now.isEmpty()) return true
+        val args = Bundle()
+        args.putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, now.dropLast(1))
+        return t.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)
+    }
+
+    /** Paste at the cursor (like Ctrl+V); falls back to adding the text. */
+    fun paste(text: String, enter: Boolean): Boolean {
+        val t = focusedBox() ?: return false
+        if (!t.isFocused) t.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+        val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+        var ok = try {
+            cm.setPrimaryClip(ClipData.newPlainText("KeyPresser", text)); t.performAction(AccessibilityNodeInfo.ACTION_PASTE)
+        } catch (e: Exception) { false }
+        if (!ok) return typeText(text, true, enter)
+        if (enter && Build.VERSION.SDK_INT >= 30) { Thread.sleep(150); t.performAction(android.R.id.accessibilityActionImeEnter) }
+        return ok
+    }
+
     fun typeText(text: String, append: Boolean, enter: Boolean): Boolean {
         var target: AccessibilityNodeInfo? = null
         for (r in roots()) {

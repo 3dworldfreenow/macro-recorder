@@ -24,6 +24,7 @@ sleep 4
 adb exec-out screencap -p > $OUT/2_step_editor.png
 adb shell input keyevent KEYCODE_BACK
 sleep 2
+adb exec-out screencap -p > $OUT/2b_back_main.png
 
 # run the test sequence
 adb shell am start -n $PKG/.MainActivity --es kp_run_b64 "$IMP" --ez kp_log true --ei kp_delay 1
@@ -44,7 +45,7 @@ adb exec-out screencap -p > $OUT/5_after.png
 cat > /tmp/seq_wait.json <<'J'
 {"loops": 1, "steps": [
  {"type": "app", "pkg": "com.android.settings", "app_label": "Settings", "amin": 6, "amax": 6},
- {"type": "nav", "nav": "Home", "amin": 6, "amax": 6}
+ {"type": "key", "key": "Home", "amin": 6, "amax": 6}
 ]}
 J
 W=$(base64 -w0 /tmp/seq_wait.json)
@@ -61,10 +62,13 @@ check() { if grep -qE "$1" run_log.txt; then echo "OK   $2"; else echo "FAIL $2"
 check "1 app ok com.android.settings" "opened Settings app"
 check "2 find found .*Apps" "found and tapped 'Apps'"
 check "3 read match" "Apps page opened (read check)"
-check "4 nav Back" "pressed Back"
+check "4 key Back" "pressed Back"
 check "5 read match" "back on main Settings (read check)"
-check "6 link (ok|fail)" "link step ran"
-check "7 nav Home" "pressed Home"
+check "6 group 3/3" "group ran 3 times"
+check "1 set n=3" "variable n counted to 3"
+check "7 if n=3 = 3 yes" "If n = 3 said yes"
+check "8 link (ok|fail)" "link step ran"
+check "9 key Home" "pressed Home"
 check " done" "sequence finished"
 if grep -q "stopped" run_log.txt; then echo "FAIL sequence stopped early"; fail=1; fi
 if [ $fail -eq 0 ]; then echo "ANDROID TEST PASSED"; else echo "ANDROID TEST FAILED"; fi

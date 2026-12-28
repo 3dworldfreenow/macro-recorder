@@ -2,7 +2,7 @@ name: Build Android APK
 
 on:
   push:
-    paths: ["android/**", ".github/workflows/android.yml"]
+    paths: ["android/**", "webui/**", ".github/workflows/android.yml"]
   workflow_dispatch:
 
 permissions:
@@ -49,6 +49,7 @@ jobs:
           body: |
             KeyPresser for Android. Download **KeyPresser.apk**, open it on your phone to install.
             After installing: turn on Accessibility for KeyPresser and allow the floating window.
+            Same window as the PC app (New look): projects, sequences, all step types, variables, AI replies and ready replies.
           files: |
             KeyPresser.apk
             android-shots/*.png

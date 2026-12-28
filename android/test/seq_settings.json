@@ -1,9 +1,12 @@
-{"name": "Settings test", "loops": 1, "steps": [
+{"name": "Settings test", "loops": 1, "vars": {"n": "0"}, "steps": [
  {"type": "app", "name": "Open Settings", "pkg": "com.android.settings", "app_label": "Settings", "amin": 3, "amax": 3},
- {"type": "find", "name": "Tap Apps", "keyword": "Apps", "mode": "Contains", "which": "First", "kind": "Tap", "timeout": 6, "on_yes": "Continue", "on_no": "Stop", "amin": 2.5, "amax": 2.5},
- {"type": "read", "name": "Apps page?", "mode": "Regex", "pattern": "recently opened|see all|default apps|app info|all apps", "timeout": 5, "on_yes": "Continue", "on_no": "Stop", "amin": 0.5, "amax": 0.5},
- {"type": "nav", "name": "Back", "nav": "Back", "amin": 2, "amax": 2},
- {"type": "read", "name": "Main settings?", "mode": "Regex", "pattern": "network|connected devices|battery|display", "timeout": 5, "on_yes": "Continue", "on_no": "Stop", "amin": 0.5, "amax": 0.5},
+ {"type": "find", "name": "Tap Apps", "keyword": "Apps", "fmode": "contains", "whole": true, "which": "first", "click": "Left", "timeout": 6, "on_yes": "Continue", "on_no": "Stop", "amin": 2.5, "amax": 2.5},
+ {"type": "read", "name": "Apps page?", "whole": true, "mmode": "regex", "pattern": "recently opened|see all|default apps|app info|all apps", "timeout": 5, "on_yes": "Continue", "on_no": "Stop", "amin": 0.5, "amax": 0.5},
+ {"type": "key", "name": "Back", "key": "Back", "times": 1, "amin": 2, "amax": 2},
+ {"type": "read", "name": "Main settings?", "whole": true, "mmode": "regex", "pattern": "network|connected devices|battery|display", "timeout": 5, "on_yes": "Continue", "on_no": "Stop", "amin": 0.5, "amax": 0.5},
+ {"type": "group", "name": "Add 3 times", "times": 3, "steps": [
+   {"type": "set", "var": "n", "op_set": "+", "value": "1"}]},
+ {"type": "if", "name": "n is 3?", "var": "n", "op": "=", "value": "3", "on_yes": "Continue", "on_no": "Stop"},
  {"type": "link", "name": "Open link", "url": "https://example.com", "amin": 3, "amax": 3},
- {"type": "nav", "name": "Home", "nav": "Home", "amin": 1, "amax": 1}
+ {"type": "key", "name": "Home", "key": "Home", "amin": 1, "amax": 1}
 ]}
