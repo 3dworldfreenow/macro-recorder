@@ -2,7 +2,7 @@ name: Build Android APK
 
 on:
   push:
-    paths: ["android/**", "webui/**", ".github/workflows/android.yml"]
+    paths: ["android/**", "webui/**", "server/**", ".github/workflows/android.yml"]
   workflow_dispatch:
 
 permissions:
