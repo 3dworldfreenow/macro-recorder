@@ -2091,7 +2091,7 @@ function desc(st){const t=st.type,br=()=>' → ✔ '+actT(st,true)+' / ✖ '+act
  else if(t=='wait')return '⏱ Wait '+fmt(st.amin||0)+(+st.amax!=+st.amin?'–'+fmt(st.amax):'')+' s';
  else if(t=='read')return `🔍 Read ${st.mmode||'contains'} `+(st.mmode=='number'?(st.op||'=')+' '+fmt(st.num||0):'“'+(st.pattern||'')+'”')+br()+(st.save_as?' · 📥 '+st.save_as:'');
  else if(t=='find'){const ch=+(st.chance==null?100:st.chance);let w=st.which||'first';if(w=='number')w='#'+(st.n||1);if(w=='next to word')w='next to “'+(st.near||'')+'”';
-   return '🎯 Find & click'+(ch<100?' (🎲 '+fmt(ch)+'%)':'')+`: ${st.fmode||'contains'} “${st.keyword||''}” · ${w}`+br()}
+   return '🎯 Find & click'+(ch<100?' (🎲 '+fmt(ch)+'%)':'')+`: ${st.fmode||'contains'} “${st.keyword||''}”`+(st.not_kw?` but not “${st.not_kw}”`:'')+` · ${w}`+br()}
  else if(t=='count'){const nm=st.save_as||'count';return `🔢 ${nm} = `+(st.by=='read'?'read number':'count “'+(st.keyword||'')+'”')+
    ({step:` · run step ${st.use_step||1} × ${st.use_n||nm}`,seq:` · run “${st.use_seq||'?'}” × ${st.use_n||nm}`}[st.use]||'')+
    ((st.op||'any')=='any'?'':` · if ${nm} ${st.op} ${fmt(st.num||0)}`)+br()}
@@ -2193,6 +2193,7 @@ function form(path){const st=stepAt(path),t=st.type;let h='';
    st.mmode!='number'&&st.mmode!='regex'?fC(path,'allw','All of the words (not any)'):'',fT(path,'save_as','Save the number as','n'),fN(path,'timeout','Keep trying (sec)',70))
    +row(fN(path,'x','Box X'),fN(path,'y','Y'),fN(path,'aw','Width'),fN(path,'ah','Height'),fS(path,'method','Read with',[['auto','Auto'],['uia','Text (UIA)'],['ocr','OCR']],'auto')))+branch(path)}
  if(t=='find'){h+=sec('🎯 Find this word / button',row(fT(path,'keyword','Word(s) - a | b | c = any of them','Accept | OK | Yes',1),fS(path,'fmode','Match',[['contains','Contains'],['equals','Equals'],['regex','Regex']],'contains'))
+   +row(fT(path,'not_kw','✖ But not - skip a match that has these words','Leave site | Cancel',1))
    +row(fN(path,'chance','🎲 Click chance %',70),fS(path,'which','If more than one',[['first','First'],['last','Last'],['number','Number'],['nearest','Nearest to spot'],['next to word','Next to word'],['random','Random (new each time)']],'first'),
     st.which=='number'?fN(path,'n','Which number',60):'',st.which=='next to word'?fT(path,'near','Next to the word'):'',fS(path,'button','Click',['Left','Right','Double'],'Left'),fN(path,'dx','Move X',60),fN(path,'dy','Move Y',60),fN(path,'timeout','Keep trying (sec)',70))
    +row(fC(path,'whole','Search the whole screen'),st.whole?'':fN(path,'x','Box X')+fN(path,'y','Y')+fN(path,'aw','Width')+fN(path,'ah','Height'),fS(path,'method','Read with',[['auto','Auto'],['uia','Text (UIA)'],['ocr','OCR']],'auto')))+branch(path)}

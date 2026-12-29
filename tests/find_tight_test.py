@@ -7,7 +7,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 src = open(os.path.join(ROOT, "KeyPresser.py"), encoding="utf-8").read()
 ns = {"re": re}
 for name in ["_norm", "kw_list", "find_spans", "_ocr_matches", "_inside",
-             "_uia_tighten"]:
+             "_uia_tighten", "not_filter"]:
     i = src.index("def " + name + "(")
     j = src.index("\ndef ", i + 5)
     exec(src[i:j], ns)
@@ -50,5 +50,19 @@ lines = [("please Review Your Options today",
 m = ns["_ocr_matches"](lines, "contains", KW)
 check(len(m) == 1 and m[0]["rect"] == (60, 0, 230, 20),
       "OCR: whole phrase only, box covers the 3 words")
+# 6. ✖ But not: the "Leave site?" title is skipped, the Leave button kept
+box = [(t, [(w, (i * 60, y, i * 60 + 50, y + 20)) for i, w in enumerate(t.split())])
+       for t, y in [("Leave site?", 0), ("Changes you made may not be saved.", 40),
+                    ("Leave Cancel", 80)]]
+for mode in ("contains", "equals"):
+    m = ns["not_filter"](ns["_ocr_matches"](box, mode, "Leave"), "Leave site")
+    check(len(m) == 1 and m[0]["rect"][1] == 80,
+          f"{mode} Leave but not 'Leave site': only the button")
+m = ns["not_filter"](ns["_ocr_matches"](box, "contains", "Leave"), "")
+check(len(m) == 2, "without 'But not' both are found")
+u = [{"text": "Leave site?", "rect": (0, 0, 200, 20)},
+     {"text": "Leave", "rect": (0, 80, 60, 100)}]
+check(ns["not_filter"](u, "leave SITE") == [u[1]],
+      "button names too, any capitals")
 print("FIND TEST " + ("FAILED" if fail else "PASSED"))
 sys.exit(fail)

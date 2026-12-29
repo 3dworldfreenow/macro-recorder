@@ -542,14 +542,15 @@ const PANELS={
    if(E.which=='number')w=F('Number',num(id,'n'));
    if(E.which=='nearest')w=`<div class="f"><button class="mini" onclick="pickInto(${id},'nx','ny')">📍 Pick the spot</button>${num(id,'nx')}${num(id,'ny')}</div>`;
    if(E.which=='next to word')w=F('Word near it',inp(id,'near','like Mary'));
-   return sec('🎯 Find this word / button',`<div class="f">${inp(id,'keyword','Accept | OK | Yes')}</div>`+chips(id,'fmode',[['contains','Contains'],['equals','Equals'],['regex','Regex']]))
+   return sec('🎯 Find this word / button',`<div class="f">${inp(id,'keyword','Accept | OK | Yes')}</div>`+chips(id,'fmode',[['contains','Contains'],['equals','Equals'],['regex','Regex']])
+     +F('✖ But not',inp(id,'not_kw','Leave site | Cancel'))+`<div class="hint">Skips a match whose text has any of these words - like <b>-word</b> in Google.</div>`)
     +sec('🔍 Where',tog(id,'whole','Search the whole screen')+(E.whole?'':boxUI(id))+methodUI(id))
     +sec('🖱 Click',F('🎲 Click chance',num(id,'chance')+'%')+F('If more than one',chips(id,'which',[['first','First'],['last','Last'],['number','Number'],['nearest','Nearest to spot'],['next to word','Next to word'],['random','Random (new each time)']]))+w
       +F('Click',chips(id,'button',['Left','Right','Double']))+F('Offset X / Y',num(id,'dx')+num(id,'dy')))+branchUI(id)},
  count:id=>{const E=EDS[id].E,M=META;let u='';
    if(E.use=='step')u=F('Run step',num(id,'use_step'));if(E.use=='seq')u=F('Sequence',selF(id,'use_seq',M.seqs));
    return sec('🔢 Get the number by',chips(id,'by',[['count','Counting a word'],['read','Reading the number']])
-     +(E.by=='count'?`<div class="f">${inp(id,'keyword','word to count (a | b = both)')}</div>`+chips(id,'fmode',[['contains','Contains'],['equals','Equals'],['regex','Regex']]):''))
+     +(E.by=='count'?`<div class="f">${inp(id,'keyword','word to count (a | b = both)')}</div>`+chips(id,'fmode',[['contains','Contains'],['equals','Equals'],['regex','Regex']])+F('✖ But not',inp(id,'not_kw','words to skip')):''))
     +sec('🔍 Where',tog(id,'whole','Search the whole screen')+(E.whole?'':boxUI(id))+methodUI(id))
     +sec('💾 Use it',F('Save it as',inp(id,'save_as','count','n'))+chips(id,'use',[['save','Just save it'],['step','Run a step N times'],['seq','Run a sequence N times']])+u
       +(E.use!='save'?F('N =',inp(id,'use_n','count  or  round(count*40/100)')):'')

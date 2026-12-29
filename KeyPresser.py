@@ -2407,7 +2407,7 @@ def _ocr_words(x0, y0, w, h):
 def _ocr_matches(lines, mode, kw):
     out, seen = [], set()
 
-    def add(text, rects):
+    def add(text, rects, full=""):
         l = min(r[0] for r in rects)
         t = min(r[1] for r in rects)
         r_ = max(r[2] for r in rects)
@@ -2415,7 +2415,8 @@ def _ocr_matches(lines, mode, kw):
         key = (round(l), round(t), round(r_), round(b))
         if key not in seen:
             seen.add(key)
-            out.append({"text": text, "rect": (l, t, r_, b), "src": "ocr"})
+            out.append({"text": text, "rect": (l, t, r_, b), "src": "ocr",
+                        "full": full or text})
 
     for text, words in lines:
         offs, pos = [], 0
@@ -2425,11 +2426,11 @@ def _ocr_matches(lines, mode, kw):
         if mode == "equals":
             for a, b, rect, wt in offs:
                 if any(_norm(wt) == _norm(k) for k in kw_list(kw)):
-                    add(wt, [rect])
+                    add(wt, [rect], text)
         for s0, e0 in find_spans(mode, kw, text):
             rs = [rect for a, b, rect, wt in offs if a < e0 and b > s0]
             if rs:
-                add(text[s0:e0], rs)
+                add(text[s0:e0], rs, text)
     return out
 
 
@@ -2523,7 +2524,18 @@ def _uia_tighten(found, mode, kw, ocr=None):
     return out
 
 
-def _find_raw(method, mode, kw, area, whole):
+def not_filter(ms, nkw):
+    """✖ But not: drop matches whose text (the whole button / line) has
+    any of these words - like  -word  in Google."""
+    bad = [_norm(k) for k in kw_list(nkw or "") if _norm(k)]
+    if not bad:
+        return ms
+    return [m for m in ms
+            if not any(b in _norm(m.get("full") or m.get("text", ""))
+                       for b in bad)]
+
+
+def _find_raw(method, mode, kw, area, whole, nkw=""):
     x0, y0, w, h = area
     order = {"uia": ["uia"], "ocr": ["ocr"]}.get(method, ["uia", "ocr"])
     errs = []
@@ -2539,6 +2551,7 @@ def _find_raw(method, mode, kw, area, whole):
         except Exception as e:
             errs.append(f"{m}: {e}")
             continue
+        found = not_filter(found, nkw)
         if found:
             return found, m, ""
     return [], "", "; ".join(errs)
@@ -2601,7 +2614,8 @@ def find_targets(st):
     method = st.get("method", "auto")
 
     def work():
-        ms, src, err = _find_raw(method, mode, kw, area, whole)
+        ms, src, err = _find_raw(method, mode, kw, area, whole,
+                                 st.get("not_kw", ""))
         anchors = []
         if ms and st.get("which") == "next to word" and st.get("near"):
             anchors, _, _ = _find_raw(method, "contains", st["near"], area,
@@ -2642,7 +2656,9 @@ def find_rule_text(st):
     elif w == "next to word":
         w = f"next to \u201c{st.get('near', '')}\u201d"
     return (f"find {st.get('fmode', 'contains')} \u201c{st.get('keyword', '')}"
-            f"\u201d · {w}" + ("" if st.get("whole", True) else " · in area"))
+            f"\u201d" + (f" but not \u201c{st['not_kw']}\u201d"
+                         if st.get("not_kw") else "")
+            + f" · {w}" + ("" if st.get("whole", True) else " · in area"))
 
 
 def show_find_overlay(root, matches, target, secs=4.0):
@@ -4336,6 +4352,7 @@ class StepDialog(Dialog):
         self.c_num = tk.StringVar(value=fmt(s.get("num", 0)))
         self.c_test = tk.StringVar(value="")
         self.f_kw = tk.StringVar(value=s.get("keyword", ""))
+        self.f_not = tk.StringVar(value=s.get("not_kw", ""))
         self.f_mode = tk.StringVar(value={"equals": "Equals",
                                           "regex": "Regex"}.get(
             s.get("fmode"), "Contains"))
@@ -4691,6 +4708,11 @@ class StepDialog(Dialog):
                     size=11, padx=8, pady=4).pack(side="left", padx=(6, 0))
         Choice(fp, self.f_mode, ["Contains", "Equals", "Regex"], cols=3,
                size=11).pack(fill="x", pady=(0, 2))
+        self.label(fp, "✖ But not (skip a match whose text has these - "
+                       "like Leave site):", size=11).pack(anchor="w",
+                                                         pady=(4, 0))
+        tk.Entry(fp, textvariable=self.f_not, font=(FONT, sz(13)),
+                 **FIELD).pack(fill="x", pady=(2, 4), ipady=sz(4))
         self.label(fp, "Tip: Equals is best for short button words like "
                        "\u201cBack\u201d.  Several words: put | between "
                        "them (Accept | OK | Yes) - any of them is found.",
@@ -5600,6 +5622,7 @@ class StepDialog(Dialog):
 
     def _find_step(self):
         return {"keyword": self.f_kw.get().strip(),
+                "not_kw": self.f_not.get().strip(),
                 "fmode": self.f_mode.get().lower(),
                 "whole": self.f_whole.get(),
                 "x": int(fnum(self.x.get())), "y": int(fnum(self.y.get())),
