@@ -10584,9 +10584,10 @@ class App:
                         nm_ = empty[0]
                         la = getattr(self, "last_ai", None) or {}
                         why_ = ""
-                        if la.get("var") == nm_ and not la.get("ok") and \
-                                la.get("err"):
-                            why_ = f" - the AI said: {la['err']}"
+                        if la.get("var") == nm_ and not la.get("ok"):
+                            why_ = (" - the 🤖 AI step before made no reply"
+                                    + (f" ({la['err']})" if la.get("err")
+                                       else ""))
                         elif ctx.get("test"):
                             why_ = (" - ▶ Test runs only this step; run the "
                                     "step that makes it first (or the whole "
