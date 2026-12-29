@@ -1770,7 +1770,11 @@ display:flex;gap:10px;align-items:center;flex-wrap:wrap}#msg.bad{background:#ffe
 .gq{background:#0f172a;color:#a7f3d0;padding:6px 8px;border-radius:8px;font-size:13px;white-space:pre-wrap}
 .mono{font-family:Consolas,Menlo,monospace}
 .subs{margin:0 8px 8px 30px;border-left:3px solid #c7d2fe;padding-left:8px}
-.addrow{display:flex;gap:6px;margin:8px 0}.addrow select{padding:7px;border-radius:8px}
+.addrow{display:flex;gap:6px;margin:8px 0;flex-wrap:wrap}.addrow select{padding:7px;border-radius:8px}
+button.paste{background:#dcfce7!important;border:1px solid #86efac!important;color:#166534}
+.clipinfo{align-self:center;font-size:12px;background:#eef2ff;border-radius:99px;padding:4px 10px;color:#3730a3}
+.imbody{max-height:60vh;overflow:auto;margin:8px 0}.imseq{border:1px solid #e2e8f0;border-radius:12px;padding:8px 10px;margin:8px 0}
+.imst{display:block;padding:3px 0;font-size:13px;cursor:pointer}.imst input{vertical-align:middle}
 .raw{margin-top:10px}.raw summary{cursor:pointer;color:#64748b;font-size:13px}.raw textarea{width:100%;box-sizing:border-box;font-family:Consolas,monospace;font-size:12.5px}
 .sprob{background:#fff1f2;color:#be123c;border:1px solid #fecdd3;border-radius:10px;padding:8px 10px;margin-bottom:8px;font-size:13px}
 body.dark #stepsview{background:#0f172a}body.dark .scard,body.dark .sset{background:#1e293b;border-color:#334155;color:#e2e8f0}
@@ -2244,7 +2248,7 @@ function card(st,path){const k=pk(path),open=!!OPEN[k],num=path.map(x=>x+1).join
  const w=(st.type!='wait'&&(+st.amin||+st.amax))?`<span class=badge>then ${fmt(st.amin||0)}${+st.amax!=+st.amin?'–'+fmt(st.amax):''} s</span>`:'';
  let h=`<div class="scard ${open?'open':''} ${st.type}"><div class=shead onclick='tgl(${pj(path)})'><span class=snum>${num}</span>
   <span class=sbody>${st.name?`<b>${A(st.name)}</b><br>`:''}<span id="d_${k.replace(/\./g,'_')}">${A(desc(st))}</span> ${w}${st.run=='once'?'<span class="badge once">only first loop</span>':''}</span>
-  <span class=sbtn onclick="event.stopPropagation()"><button title="Edit" onclick='tgl(${pj(path)})'>✏</button><button title="Up" onclick='mv(${pj(path)},-1)'>▲</button><button title="Down" onclick='mv(${pj(path)},1)'>▼</button><button title="Copy" onclick='dup(${pj(path)})'>⧉</button>${NAME?`<button title="Run this ${st.type=='group'?'group':'step'} once on ${A(NAME)}" onclick='runOn(${pj(path)})'>▶</button>`:''}<button title="Delete" onclick='del(${pj(path)})'>🗑</button></span></div>`;
+  <span class=sbtn onclick="event.stopPropagation()"><button title="Edit" onclick='tgl(${pj(path)})'>✏</button><button title="Up" onclick='mv(${pj(path)},-1)'>▲</button><button title="Down" onclick='mv(${pj(path)},1)'>▼</button><button title="Copy" onclick='dup(${pj(path)})'>⧉</button><button title="Copy to 📋 clipboard - paste it in any project" onclick='clipStep(${pj(path)})'>📋</button>${CLIP&&CLIP.steps.length?`<button title="📥 Paste ${A(clipLabel())} after this step" onclick='clipPaste(${pj(path)},1)'>📥</button>`:''}${NAME?`<button title="Run this ${st.type=='group'?'group':'step'} once on ${A(NAME)}" onclick='runOn(${pj(path)})'>▶</button>`:''}<button title="Delete" onclick='del(${pj(path)})'>🗑</button></span></div>`;
  if(open)h+=form(path);
  if(st.type=='group')h+=`<div class=subs>${(st.steps||[]).map((s,i)=>card(s,path.concat([i]))).join('')}${addRow(path)}</div>`;
  return h+'</div>'}
@@ -2252,15 +2256,66 @@ async function runOn(path){let L=P.seqs[SQ].steps,st=null;for(const i of path){s
  if(!st)return;msg('⏳ Running '+(st.type=='group'?'the group':'step')+' '+path.map(x=>x+1).join('.')+' on '+esc(NAME)+' …');
  const k=await pcCmd(NAME,'run_step',{step:st});msg((k.ok?'✔ ':'✖ ')+esc(k.msg||''),k.ok?'ok':'bad');
  if(k.ok&&k.id&&window.runWatch)runWatch(NAME,k.id,st.name||st.type)}
-function addRow(path){return `<div class=addrow><select id="nt_${pk(path)}">${TYPES.map(([v,t])=>`<option value="${v}">${t}</option>`).join('')}</select><button onclick='addStep(${pj(path)})'>＋ Add ${path.length?'sub-step':'step'}</button></div>`}
+function addRow(path){return `<div class=addrow><select id="nt_${pk(path)}">${TYPES.map(([v,t])=>`<option value="${v}">${t}</option>`).join('')}</select><button onclick='addStep(${pj(path)})'>＋ Add ${path.length?'sub-step':'step'}</button>${CLIP&&CLIP.steps.length?`<button class=paste onclick='clipPaste(${pj(path)},0)'>📥 Paste ${A(clipLabel())} here</button>`:''}</div>`}
+/* ---------- 📋 clipboard: copy steps / groups / sequences between projects (kept in this browser) */
+let CLIP=null;try{CLIP=JSON.parse(localStorage.kpClip||'null')}catch(e){}
+function clipLabel(){if(!CLIP)return '';const n=CLIP.steps.length;return CLIP.kind=='seq'?`sequence “${CLIP.name}” (${n} step${n==1?'':'s'})`:n==1?(CLIP.steps[0].name?'“'+CLIP.steps[0].name+'”':(CLIP.steps[0].type=='group'?'a group':'1 step')):n+' steps'}
+function varsIn(x,out){out=out||new Set();if(typeof x=='string'){for(const m of x.matchAll(/\{([A-Za-z_]\w*)\}/g))out.add(m[1])}
+ else if(Array.isArray(x))x.forEach(y=>varsIn(y,out));else if(x&&typeof x=='object'){Object.values(x).forEach(y=>varsIn(y,out));
+  for(const k of ['var','save_as'])if(typeof x[k]=='string'&&x[k])out.add(x[k])}return out}
+function clipSet(kind,steps,name,src,pv){const used=varsIn(steps),vars={};for(const k of used)if(pv&&k in pv)vars[k]=pv[k];
+ CLIP={kind,steps:JSON.parse(JSON.stringify(steps)),name:name||'',from:src||'',vars,t:Date.now()};
+ try{localStorage.kpClip=JSON.stringify(CLIP)}catch(e){alert('Too big to copy');CLIP=null;return}
+ msg(`📋 Copied ${esc(clipLabel())}${src?' from '+esc(src):''} - now press <b>📥 Paste</b> where you want it (any project, any PC page)`,'ok');if(P)drawSteps()}
+function srcName(){return (NAME?NAME+' · ':'')+(isLib(cur)?libName(cur):String(cur||'').replace(/^projects\//,'').replace(/\.json$/,''))}
+function clipStep(path){const st=stepAt(path);clipSet('steps',[st],'',srcName(),P.pvars)}
+function clipSeq(){const q=P.seqs[SQ];clipSet('seq',q.steps||[],q.name,srcName(),P.pvars);CLIP.seq=JSON.parse(JSON.stringify(q));localStorage.kpClip=JSON.stringify(CLIP)}
+function clipClear(){CLIP=null;delete localStorage.kpClip;msg('📋 Clipboard empty');drawSteps()}
+function addVars(){const add=[];P.pvars=P.pvars||{};for(const [k,v] of Object.entries(CLIP.vars||{}))if(!(k in P.pvars)){P.pvars[k]=v;add.push(k)}return add}
+function clipPaste(path,after){if(!CLIP)return;let L,at;
+ if(after){L=listAt(path.slice(0,-1));at=path[path.length-1]+1}else{L=listAt(path);at=L.length}
+ if(path.length-(after?1:0)>=4&&CLIP.steps.some(x=>x.type=='group')){alert('Groups inside groups: too deep here');return}
+ L.splice(at,0,...JSON.parse(JSON.stringify(CLIP.steps)));const add=addVars();OPEN={};sync(true);drawSteps();
+ msg(`📥 Pasted ${esc(clipLabel())}${add.length?' · added variables: '+add.map(esc).join(', '):''} - press 💾 Save to keep it`,'ok')}
+function clipPasteSeq(){if(!CLIP)return;const names=new Set(P.seqs.map(q=>q.name));let n=CLIP.name||'Sequence',k=2;const base=n;while(names.has(n))n=base+' '+(k++);
+ const q=Object.assign({loops:'1'},CLIP.seq||{},{name:n,steps:JSON.parse(JSON.stringify(CLIP.steps))});
+ if(q.then=='goto'&&!names.has(q.then_seq)){q.then='';delete q.then_seq}
+ P.seqs.push(q);SQ=P.seqs.length-1;const add=addVars();OPEN={};sync(true);drawSteps();
+ msg(`📥 Added sequence “${esc(n)}”${add.length?' · added variables: '+add.map(esc).join(', '):''} - press 💾 Save to keep it`,'ok')}
+/* ---------- 📥 Import from another project / the library */
+async function fileText(f){if(isLib(f)){const r=await jget('/ui/library/file?name='+encodeURIComponent(libName(f)));if(r.error)throw r.error;return r.text}
+ const before=(await jget(B+'/file?path='+encodeURIComponent(f))).time||0;const k=await pcCmd(NAME,'get_file',{path:f});if(!k.ok)throw (k.msg||'failed');
+ for(let i=0;i<40;i++){const r=await jget(B+'/file?path='+encodeURIComponent(f));if((r.time||0)>before)return r.text;await sleep(250)}throw 'the file did not arrive'}
+function importDlg(){const L=allFiles().filter(f=>f!='keypresser_settings.json');
+ dlg(`<h3>📥 Take steps from another project</h3><p class=muted>Pick a project (this PC or the 📚 library). Then take a whole sequence, or just the steps / groups you tick. They go to the 📋 clipboard - then press 📥 Paste where you want them.</p>
+  <div class=srow><select id=imf style="flex:1">${L.map(f=>`<option value="${A(f)}" ${f==cur?'selected':''}>${A(label(f))}${f==cur?' (this one)':''}</option>`).join('')}</select><button onclick="importLoad()">Open</button></div>
+  <div id=imbody class=imbody></div><div class=srow style="justify-content:flex-end"><button onclick="closeDlg()">Close</button></div>`);importLoad()}
+let IMP=null;
+async function importLoad(){const f=$('imf').value,b=$('imbody');b.innerHTML='<p class=muted>⏳ Loading…</p>';
+ let o;try{o=f==cur?P:JSON.parse(await fileText(f))}catch(e){b.innerHTML='<p class=bad>✖ '+esc(e.message||e)+'</p>';return}
+ if(!isProject(o)){b.innerHTML='<p class=bad>✖ This file is not a project</p>';return}
+ IMP={o,name:(NAME?NAME+' · ':'')+(isLib(f)?libName(f):f.replace(/^projects\//,'').replace(/\.json$/,''))};
+ const li=(L,pre)=>L.map((st,i)=>`<label class=imst style="margin-left:${pre.split('.').length*14-14}px"><input type=checkbox data-p="${pre}${i}"> <b>${pre}${i+1}</b> ${st.name?'<b>'+A(st.name)+'</b> · ':''}${A(desc(st)).slice(0,140)}</label>`
+   +(st.type=='group'?li(st.steps||[],pre+i+'.'):'')).join('');
+ b.innerHTML=o.seqs.map((q,si)=>`<div class=imseq><div class=srow style="align-items:center"><b style="flex:1">📂 ${A(q.name)} <small class=muted>${(q.steps||[]).length} steps</small></b>
+   <button onclick="impSeq(${si})">📋 Take whole sequence</button><button onclick="impSteps(${si})">📋 Take ticked steps</button></div>
+   <div id=ims${si}>${li(q.steps||[],'')||'<p class=muted>no steps</p>'}</div></div>`).join('')}
+function impSeq(si){const q=IMP.o.seqs[si];clipSet('seq',q.steps||[],q.name,IMP.name,IMP.o.pvars);CLIP.seq=JSON.parse(JSON.stringify(q));localStorage.kpClip=JSON.stringify(CLIP);closeDlg();if(P)drawSteps()}
+function impSteps(si){const q=IMP.o.seqs[si],ps=[...document.querySelectorAll('#ims'+si+' input:checked')].map(x=>x.dataset.p.split('.').map(Number));
+ if(!ps.length){alert('Tick the steps or groups to take');return}
+ /* a ticked group takes its sub-steps too - skip ticked sub-steps inside it */
+ const keep=ps.filter(p=>!ps.some(o=>o.length<p.length&&o.every((v,i)=>v==p[i])));
+ const take=keep.map(p=>{let L=q.steps,st;for(const i of p){st=L[i];L=st.steps||[]}return st});
+ clipSet('steps',take,'',IMP.name,IMP.o.pvars);closeDlg();if(P)drawSteps()}
 function drawSteps(){if(!P)return;const q=P.seqs[SQ];const pv=P.pvars||{};const pr=problems();
  const sy=$('stepsview').scrollTop;
- $('stepsview').innerHTML=`<div class=stabs>${P.seqs.map((s,i)=>`<button class="${i==SQ?'on':''}" onclick="SQ=${i};OPEN={};drawSteps()">📂 ${A(s.name)} <small>${(s.steps||[]).length}</small></button>`).join('')}<button onclick="seqAdd()">＋ Sequence</button></div>
+ $('stepsview').innerHTML=`<div class=stabs>${P.seqs.map((s,i)=>`<button class="${i==SQ?'on':''}" onclick="SQ=${i};OPEN={};drawSteps()">📂 ${A(s.name)} <small>${(s.steps||[]).length}</small></button>`).join('')}<button onclick="seqAdd()">＋ Sequence</button><button onclick="importDlg()" title="Take steps, groups or sequences from another project or the library">📥 Import from…</button>${CLIP&&CLIP.kind=='seq'?`<button class=paste onclick="clipPasteSeq()">📥 Paste ${A(clipLabel())} as a new sequence</button>`:''}${CLIP?`<span class=clipinfo>📋 ${A(clipLabel())}${CLIP.from?' · from '+A(CLIP.from):''} <a href="#" onclick="clipClear();return false">✖</a></span>`:''}</div>
   <div class=sset>${row(`<label class=sf><span>Sequence name</span><input value="${A(q.name)}" oninput="seqV('name',this.value)" onchange="drawSteps()"></label>`,
    `<label class=sf><span>Repeat (0 = forever)</span><input type=number style="width:80px" value="${A(q.loops==null?'0':q.loops)}" oninput="seqV('loops',String(this.value||'0'))"></label>`,
    `<label class=sf><span>When finished</span><select onchange="seqV('then',this.value,true)">${[['','Stop'],['next','Next sequence'],['goto','Go to sequence'],['project','Open project']].map(([v,t])=>`<option value="${v}" ${(q.then||'')==v?'selected':''}>${t}</option>`).join('')}</select></label>`,
    q.then=='goto'?`<label class=sf><span>Sequence</span><select onchange="seqV('then_seq',this.value)">${seqNames().map(n=>`<option ${n==q.then_seq?'selected':''}>${A(n)}</option>`).join('')}</select></label>`:'',
    q.then=='project'?`<label class=sf><span>Project</span><input value="${A(q.then_project)}" oninput="seqV('then_project',this.value)"></label>`:'',
+   `<button style="align-self:end" onclick="clipSeq()" title="Copy this whole sequence - paste it into any project">📋 Copy sequence</button>`,
    `<button style="align-self:end" onclick="seqDel()">🗑 Delete sequence</button>`)}
   <details ${Object.keys(pv).length?'':''}><summary>🏷 Project variables (${Object.keys(pv).length})</summary>
    ${Object.entries(pv).map(([k,v])=>`<div class=srow><input style="width:120px" value="${A(k)}" onchange="pvarV(${A(JSON.stringify(k))},this.value,this.nextElementSibling.value);drawSteps()"><input style="flex:1" value="${A(v)}" placeholder="0-10  or  a, b, c" oninput="pvarV(${A(JSON.stringify(k))},${A(JSON.stringify(k))},this.value)"><button onclick="pvarV(${A(JSON.stringify(k))},'','');drawSteps()">✖</button></div>`).join('')}
