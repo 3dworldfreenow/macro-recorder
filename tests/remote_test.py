@@ -277,14 +277,27 @@ run_done()
 a, _ = cmd("run_step", path=[9], one_based=True)
 check(not a.get("ok") and "no such" in a.get("msg", ""),
       f"step 9 does not exist ({a.get('msg')})")
+def main_shown():
+    import ctypes
+    u = ctypes.windll.user32
+    h = u.FindWindowW(None, "KeyPresser")
+    return bool(h and u.IsWindowVisible(h))
+
+
+before_vis = main_shown()
 a, _ = cmd("run_step", delay=0, step={"type": "wait", "amin": 8, "amax": 8})
 check(a.get("ok"), f"a long step runs ({a.get('msg')})")
 time.sleep(1.5)
+check(not main_shown(), "🤫 run from the server: the app window stays hidden "
+      "(only the small step panel)")
 a2, _ = cmd("run_step", step={"type": "wait", "amin": 1, "amax": 1})
 check(not a2.get("ok"), f"no second run while one runs ({a2.get('msg')})")
 cmd("stop")
 time.sleep(2.5)
 wait_for(lambda: state()["state"] == "stopped", 20, "stopped")
+time.sleep(1)
+check(main_shown() == before_vis,
+      f"after the run the window is as it was before (shown: {before_vis})")
 # back to how the next checks expect it: the sequence running (window hidden)
 cmd("start")
 wait_for(lambda: state()["state"] == "running", 20, "running again")

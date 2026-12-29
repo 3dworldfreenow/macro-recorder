@@ -7933,6 +7933,12 @@ class App:
         self._save_settings()
         return True
 
+    def _main_visible(self):
+        try:
+            return self.root.state() not in ("withdrawn", "iconic")
+        except Exception:
+            return True
+
     def _show_main(self):
         """Show the main window again - the new one if it's in use."""
         if self.web_on and self.webui and self.webui.window_alive():
@@ -8260,6 +8266,9 @@ class App:
     def remote_exec(self, c):
         """A command from the server (runs on the main thread)."""
         n = c.get("cmd")
+        if n in ("start", "run_step", "restart_project", "open_project"):
+            # 🤫 from the server: only the small step panel, not the app
+            self._remote_run_t = time.time()
         run = self.running()
         if n == "steppics":
             m_ = c.get("mode")
@@ -9752,7 +9761,14 @@ class App:
         self.worker = threading.Thread(target=target, daemon=True)
         self.worker.start()
         self.start_btn.config(text="■  STOP", bg=RED, activebackground=RED_A)
-        if self.hide.get():
+        quiet = time.time() - getattr(self, "_remote_run_t", 0) < 60
+        self._remote_run_t = 0
+        # after the run, show the app again only if it was open before
+        if not getattr(self, "_chain_quiet", False):
+            self._restore_main = self._main_visible()
+        self._chain_quiet = False
+        self._quiet_run = quiet
+        if self.hide.get() or quiet:
             self.show_mini()
 
     # floating mini Stop window --------------------------------------
@@ -9989,7 +10005,8 @@ class App:
                 pass
             self.mini = None
             self.mini_rect = None
-            self._show_main()
+            if getattr(self, "_restore_main", True):
+                self._show_main()        # it was open before the run
 
     # timing helpers ---------------------------------------------------
     def vnow(self):
@@ -11035,7 +11052,9 @@ class App:
                     self._update_start_text()
                     self.start_btn.config(bg=GREEN, activebackground=GREEN_A)
                     nxt, self._chain = getattr(self, "_chain", None), None
-                    if nxt:
+                    if nxt and getattr(self, "_quiet_run", False):
+                        self._remote_run_t = time.time()   # next one quiet too
+                        self._chain_quiet = True
                         self.status.set(f"{val}  →  opening project "
                                         f"\u201c{nxt}\u201d…")
                         self.root.after(1500, lambda n=nxt:
