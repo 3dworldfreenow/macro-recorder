@@ -10157,8 +10157,8 @@ class App:
                 f"{n['link']} links, {n['read']} reads")
         if n.get("paste"):
             done += f", {n['paste']} pastes"
-        if ctx["stop_reason"] and not test:
-            done += f" ({ctx['stop_reason']})"
+        if ctx["stop_reason"] and (not test or self.stop.is_set()):
+            done += f" ({ctx['stop_reason']})"     # why it stopped
         if ctx.get("next_project") and not self.stop.is_set():
             self.log(f"project next {ctx['next_project']}")
             self.q.put(("chain", ctx["next_project"]))
@@ -10331,6 +10331,31 @@ class App:
             finally:
                 self._pic_busy = False
         threading.Thread(target=work, daemon=True).start()
+
+    @staticmethod
+    def _made_vars(ctx):
+        """Names that steps fill in (AI reply, Read/Count 'save as',
+        Set) - a {name} of these still empty means something failed."""
+        if "_made" in ctx:
+            return ctx["_made"]
+        out = {"reply"}
+
+        def walk(L):
+            for st in L or []:
+                t = st.get("type")
+                if t == "ai":
+                    out.add(st.get("save_as") or "reply")
+                elif t in ("read", "count") and st.get("save_as"):
+                    out.add(st["save_as"])
+                elif t == "count":
+                    out.add("count")
+                elif t == "set" and st.get("var"):
+                    out.add(st["var"])
+                walk(st.get("steps"))
+        for sq in ctx.get("seqs") or []:
+            walk(sq.get("steps"))
+        ctx["_made"] = out
+        return out
 
     def _halt(self, ctx, reason):
         self.step_pic(f"⛔ {ctx.get('_label', '')} · {reason}", False)
@@ -10551,6 +10576,25 @@ class App:
                     out = st.get("text", "")
                 if out is not None:
                     out = fill_placeholders(out, rtext, ctx["vars"])
+                    empty = [m.group(1) for m in _PH_RE.finditer(out)
+                             if m.group(1) in self._made_vars(ctx)]
+                    if empty:
+                        # never paste "{reply}" as text: the step that
+                        # makes it gave nothing (or has not run yet)
+                        nm_ = empty[0]
+                        la = getattr(self, "last_ai", None) or {}
+                        why_ = ""
+                        if la.get("var") == nm_ and not la.get("ok") and \
+                                la.get("err"):
+                            why_ = f" - the AI said: {la['err']}"
+                        elif ctx.get("test"):
+                            why_ = (" - ▶ Test runs only this step; run the "
+                                    "step that makes it first (or the whole "
+                                    "sequence)")
+                        self.log(f"seq {loop} {sid} paste empty {nm_}")
+                        return self._halt(
+                            ctx, f"step {sid}: {{{nm_}}} has no text yet, so "
+                            f"nothing was pasted{why_}")
                     if st.get("click_first"):
                         self.do_click(st.get("cx", 0), st.get("cy", 0),
                                       "Left", True)
@@ -10631,6 +10675,9 @@ class App:
                              f"{len(out.split())} words ({how})")
                 else:
                     self.log(f"seq {loop} {sid} ai fail {err}")
+                    # don't keep the reply to an older mail
+                    ctx["vars"].pop(nm_, None)
+                    ctx["raw"].pop(nm_, None)
                 self.q.put(("live", {"vars": dict(ctx["vars"])}))
                 self.q.put(("ai", {"text": out if ok else "", "ok": ok,
                                    "var": nm_, "how": how if ok else "",
@@ -11055,6 +11102,7 @@ class App:
                     if nxt and getattr(self, "_quiet_run", False):
                         self._remote_run_t = time.time()   # next one quiet too
                         self._chain_quiet = True
+                    if nxt:
                         self.status.set(f"{val}  →  opening project "
                                         f"\u201c{nxt}\u201d…")
                         self.root.after(1500, lambda n=nxt:

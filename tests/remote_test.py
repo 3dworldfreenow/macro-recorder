@@ -264,6 +264,20 @@ ai = wait_for(lambda: (state().get("ai") or {}).get("text"), 20,
               "🤖 the AI reply shows on the server page")
 check(ai == "Thanks, I will pay it today.", f"…the full reply: {ai!r}")
 run_done()
+a, _ = cmd("run_step", delay=0, step={"type": "group", "steps": [
+    {"type": "ai", "ai_src": "text", "ai_text": "Hello there", "save_as": "reply",
+     "min_words": 3, "ready_mode": "only",
+     "ready": [{"words": "invoice", "replies": ["Paid."]}],
+     "on_yes": "Continue", "on_no": "Continue"},
+    {"type": "paste", "source": "fixed", "text": "{reply}", "how": "paste"}]})
+check(a.get("ok"), f"AI with no reply, then Paste {{reply}} ({a.get('msg')})")
+wait_for(lambda: log_lines("paste empty reply"), 20,
+         "Paste does not type “{reply}” when the AI made no reply")
+check(not log_lines("paste '{reply}'"), "…nothing was pasted")
+run_done()
+rr = ui("GET", f"/ui/pc/PC-1/runresult?id={a.get('id')}")
+check("has no text yet" in str(rr.get("end", "")),
+      f"…and it says why: {rr.get('end')}")
 a, _ = cmd("run_step", delay=0, step={"type": "group", "times": 2, "steps": [
     {"type": "set", "var": "g", "op_set": "+", "value": "5"}]})
 check(a.get("ok"), f"run a group ({a.get('msg')})")
