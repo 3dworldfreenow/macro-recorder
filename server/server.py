@@ -310,6 +310,19 @@ def api_hd(name):
     return jsonify(ok=True)
 
 
+@app.post("/api/runresult")
+@pc_auth
+def api_runresult(name):
+    """📋 What a ▶ Run (from the server) did, read and set."""
+    d = request.get_json(silent=True)
+    if not isinstance(d, dict) or len(request.get_data()) > 6_000_000:
+        return jsonify(error="bad report"), 400
+    d["time"] = time.time()
+    with LOCK:
+        pc_state(name)["runres"] = d
+    return jsonify(ok=True)
+
+
 @app.post("/api/steppic")
 @pc_auth
 def api_steppic(name):
@@ -1009,6 +1022,26 @@ def ui_steppic(name, pid):
     return r
 
 
+@app.get("/ui/pc/<name>/runresult")
+@login_required
+def ui_runresult(name):
+    pc_by_name(name)
+    with LOCK:
+        r = pc_state(name).get("runres")
+    want = request.args.get("id")
+    if not r or (want and str(r.get("id")) != want):
+        return jsonify(wait=True)
+    return jsonify(r)
+
+
+@app.get("/ui/runpop.js")
+@login_required
+def ui_runpop_js():
+    r = Response(RUNPOP_JS, mimetype="application/javascript")
+    r.headers["Cache-Control"] = "no-store"
+    return r
+
+
 @app.get("/ui/pc/<name>/hd.jpg")
 @login_required
 def ui_hd(name):
@@ -1047,6 +1080,60 @@ def ui_shot(name):
 
 
 # ------------------------------------------------------------ pages
+RUNPOP_JS = r"""// 📋 Result of ▶ Run from the server: what the step did, read, found and set.
+(function(){
+const E=s=>String(s==null?'':s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const css=`.rp-ov{position:fixed;inset:0;background:#0f172a99;z-index:9999;display:flex;align-items:center;justify-content:center;padding:12px}
+.rp{background:#fff;color:#0f172a;border-radius:16px;max-width:900px;width:100%;max-height:92vh;display:flex;flex-direction:column;box-shadow:0 20px 60px #0006;font:14px system-ui,sans-serif}
+.rp-h{padding:14px 18px;border-bottom:1px solid #e2e8f0;display:flex;gap:10px;align-items:center}
+.rp-h b{font-size:17px;flex:1}.rp-b{padding:12px 18px;overflow:auto}
+.rp h4{margin:14px 0 6px;font-size:13px;color:#475569;text-transform:uppercase;letter-spacing:.04em}
+.rp ol{margin:0;padding-left:22px}.rp li{margin:3px 0}
+.rp pre{white-space:pre-wrap;word-break:break-word;background:#f1f5f9;border-radius:10px;padding:10px;margin:6px 0;max-height:300px;overflow:auto;font:13px ui-monospace,Consolas,monospace}
+.rp .rd{border:1px solid #e2e8f0;border-radius:12px;padding:8px 10px;margin:8px 0}
+.rp .tag{display:inline-block;border-radius:99px;padding:1px 9px;font-size:12px;font-weight:600}
+.rp .ok{background:#dcfce7;color:#166534}.rp .no{background:#fee2e2;color:#991b1b}.rp .mu{color:#64748b;font-size:12px}
+.rp button{border:0;border-radius:10px;padding:7px 12px;background:#e2e8f0;cursor:pointer;font:inherit}
+.rp button.p{background:#4f46e5;color:#fff}.rp img{max-width:100%;border-radius:10px;border:1px solid #e2e8f0;cursor:zoom-in}
+.rp-f{padding:10px 18px;border-top:1px solid #e2e8f0;display:flex;gap:8px;justify-content:flex-end}
+.rp-chip{position:fixed;right:16px;bottom:16px;z-index:9998;background:#1e1b4b;color:#fff;border-radius:12px;padding:10px 14px;font:14px system-ui;box-shadow:0 8px 24px #0005;display:flex;gap:10px;align-items:center}
+.rp-chip button{border:0;border-radius:8px;padding:4px 9px;cursor:pointer}`;
+const st=document.createElement('style');st.textContent=css;document.head.appendChild(st);
+function asText(r){let t=`${r.ok?'✔':'✖'} ${r.title}\n${r.end||''} · ${r.took}s\n`;
+ if(r.did&&r.did.length)t+='\nWhat it did:\n'+r.did.map((x,i)=>`${i+1}. ${x}`).join('\n')+'\n';
+ for(const d of r.reads||[])t+=`\n${d.ok?'✔':'✖'} ${d.rule||''} ${d.src?'('+d.src+')':''} → ${d.action||''}\n${d.text||''}\n`;
+ if(r.changed&&r.changed.length)t+='\nVariables:\n'+r.changed.map(v=>`{${v.name}} = ${v.new}`).join('\n')+'\n';return t}
+function copy(t,b){navigator.clipboard&&navigator.clipboard.writeText(t).then(()=>{if(b){const o=b.textContent;b.textContent='✔ Copied';setTimeout(()=>b.textContent=o,1200)}})}
+window.showRunPop=function(r){const o=document.createElement('div');o.className='rp-ov';
+ const did=(r.did||[]).length?`<h4>What it did</h4><ol>${r.did.map(x=>`<li>${E(x)}</li>`).join('')}</ol>`:'';
+ const reads=(r.reads||[]).length?`<h4>What it read / found</h4>`+r.reads.map((d,i)=>`<div class=rd>
+   <span class="tag ${d.ok?'ok':'no'}">${d.ok?'✔ yes':'✖ no'}</span> <b>${E(d.rule)}</b> <span class=mu>${E(d.src)}${d.action?' → '+E(d.action):''}</span>
+   ${d.text?`<pre>${E(d.text)}</pre><button data-c="r${i}">⧉ Copy text</button>`:''}</div>`).join(''):'';
+ const vars=(r.changed||[]).length?`<h4>Variables it set</h4>`+r.changed.map((v,i)=>`<div class=rd><b>{${E(v.name)}}</b>
+   ${v.old!=null&&v.old!==''?`<span class=mu>was “${E(String(v.old).slice(0,80))}”</span>`:'<span class=mu>new</span>'}
+   <pre>${E(v.new)}</pre><button data-c="v${i}">⧉ Copy</button></div>`).join(''):'';
+ const pic=r.pic?`<h4>Screen after</h4><img src="data:image/jpeg;base64,${r.pic}" onclick="window.open().document.write('<img src=&quot;'+this.src+'&quot; style=max-width:100%>')">`:'';
+ const none=!did&&!reads&&!vars?'<p class=mu>The step ran - nothing was read or set.</p>':'';
+ o.innerHTML=`<div class=rp><div class=rp-h><span class="tag ${r.ok?'ok':'no'}">${r.ok?'✔ Done':'✖ Stopped'}</span><b>▶ ${E(r.title)}</b>
+  <span class=mu>${E(r.pc||'')} · ${r.took}s</span></div><div class=rp-b><div class=mu>${E(r.end)}</div>${none}${reads}${vars}${did}${pic}</div>
+  <div class=rp-f><button data-c="all">⧉ Copy all</button><button class=p data-x=1>Close</button></div></div>`;
+ o.addEventListener('click',e=>{const b=e.target.closest('button');
+  if(e.target===o||(b&&b.dataset.x)){o.remove();return}
+  if(b&&b.dataset.c){const c=b.dataset.c;copy(c=='all'?asText(r):c[0]=='r'?r.reads[+c.slice(1)].text:r.changed[+c.slice(1)].new,b)}});
+ document.body.appendChild(o)};
+const enc=encodeURIComponent;
+window.runWatch=async function(pc,id,title){let chip=document.createElement('div');chip.className='rp-chip';
+ chip.innerHTML=`<span>⏳ Running ${E(title||'the step')} on ${E(pc)}…</span><button>✕</button>`;
+ let gone=false;chip.querySelector('button').onclick=()=>{gone=true;chip.remove()};document.body.appendChild(chip);
+ for(let i=0;i<1200&&!gone;i++){await new Promise(z=>setTimeout(z,i<20?800:1500));
+  let r;try{r=await (await fetch('/ui/pc/'+enc(pc)+'/runresult?id='+enc(id))).json()}catch(e){continue}
+  if(r&&r.title){chip.remove();r.pc=pc;showRunPop(r);return}}
+ chip.remove()};
+window.lastRun=async function(pc){const r=await (await fetch('/ui/pc/'+enc(pc)+'/runresult')).json();
+ if(r&&r.title){r.pc=pc;showRunPop(r)}else alert('No ▶ Run result yet on '+pc)};
+})();
+"""
+
 BASE_CSS = """
 *{box-sizing:border-box}body{margin:0;font-family:Segoe UI,Roboto,Arial,sans-serif;
 background:#f4f6fd;color:#1e293b}
@@ -1197,7 +1284,7 @@ background:#000c;color:#fff;padding:6px 12px;border-radius:8px;font-size:13px;
 pointer-events:none;display:none}#ring{position:absolute;width:26px;height:26px;
 border:3px solid #22c55e;border-radius:50%;pointer-events:none;display:none;
 transform:translate(-50%,-50%)}
-</style></head><body>
+</style><script src="/ui/runpop.js"></script></head><body>
 <header><a href=/>⬅</a><b>{{name}}</b><span id=badge></span><span style="flex:1"></span>
 <a href="/pc/{{name|urlencode}}/files" style="background:#ffffff1f;padding:8px 11px;border-radius:10px">📝 Files</a>
 <button id=livebtn onclick=toggleLive()>⚡ Live</button></header><div class=bar></div>
@@ -1262,6 +1349,7 @@ transform:translate(-50%,-50%)}
   <button class=pconly onclick="cmd('next_loop')">🔄 Next loop</button>
   <button class=pconly onclick="gotoStep()">↩ Go to step…</button>
   <button onclick="runStep()" title="Run one step or a whole group once, as a test">▶ Run a step…</button>
+  <button onclick="lastRun(NAME)" title="What the last ▶ Run did, read and set">📋 Last run result</button>
   <button class=pconly onclick="if(confirm('Restart KeyPresser on this PC?'))cmd('restart_app')">♻ Restart app</button>
   <button onclick="guestDlg()">🔗 Guest link</button>
   <button style="background:#ffe4e6;color:#be123c" onclick="delPc(NAME)">🗑 Delete PC</button>
@@ -1336,7 +1424,8 @@ async function cmd(c,args){
   body:JSON.stringify(Object.assign({cmd:c},args||{}))});
  const a=document.getElementById('ack'); a.textContent='⏳ '+c+' sent…';
  for(let i=0;i<40;i++){await new Promise(r=>setTimeout(r,500));
-  let k=await api('/ack/'+d.id); if(k.id){a.textContent=(k.ok?'✔ ':'✖ ')+c+' '+(k.msg||'');return}}
+  let k=await api('/ack/'+d.id); if(k.id){a.textContent=(k.ok?'✔ ':'✖ ')+c+' '+(k.msg||'');
+   if(c=='run_step'&&k.ok&&window.runWatch)runWatch(NAME,d.id,(k.msg||'').replace(/^▶ running once: /,''));return k}}
  a.textContent='… '+c+' waiting for the PC (it checks every 15 s, faster in ⚡ Live)';
 }
 function key(k){if(k)cmd('key',{key:k})}
@@ -1678,7 +1767,7 @@ body.dark #msg{background:#1e293b;color:#cbd5e1}body.dark #plain{background:#212
 @media(max-width:640px){ #tools{flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none;padding:6px 8px}#tools::-webkit-scrollbar{display:none}
 #tools>*{flex:0 0 auto}#tools button{padding:7px 9px;font-size:13px}#tools .lbl,header .lbl{display:none}#msg{font-size:12px;padding:4px 10px}
 #tools .sep{display:none}#fsel{flex:0 0 62vw!important;max-width:62vw}}
-</style></head><body>
+</style><script src="/ui/runpop.js"></script></head><body>
 <header>{% if name %}<a href="/pc/{{name|urlencode}}">⬅</a><b>📝 {{name}}</b><span id=badge></span>
 {% else %}<a href="/">⬅</a><b>📚 Library</b><span class="muted lbl" style="color:#c7d2fe">files kept on the server - send them to any PC</span>{% endif %}
 <span style="flex:1"></span>{% if name %}<a href="/library" style="background:#ffffff1f;padding:7px 10px;border-radius:10px">📚<span class=lbl> Library</span></a>{% endif %}
@@ -2145,7 +2234,8 @@ function card(st,path){const k=pk(path),open=!!OPEN[k],num=path.map(x=>x+1).join
  return h+'</div>'}
 async function runOn(path){let L=P.seqs[SQ].steps,st=null;for(const i of path){st=L[i];L=(st&&st.steps)||[]}
  if(!st)return;msg('⏳ Running '+(st.type=='group'?'the group':'step')+' '+path.map(x=>x+1).join('.')+' on '+esc(NAME)+' …');
- const k=await pcCmd(NAME,'run_step',{step:st});msg((k.ok?'✔ ':'✖ ')+esc(k.msg||''),k.ok?'ok':'bad')}
+ const k=await pcCmd(NAME,'run_step',{step:st});msg((k.ok?'✔ ':'✖ ')+esc(k.msg||''),k.ok?'ok':'bad');
+ if(k.ok&&k.id&&window.runWatch)runWatch(NAME,k.id,st.name||st.type)}
 function addRow(path){return `<div class=addrow><select id="nt_${pk(path)}">${TYPES.map(([v,t])=>`<option value="${v}">${t}</option>`).join('')}</select><button onclick='addStep(${pj(path)})'>＋ Add ${path.length?'sub-step':'step'}</button></div>`}
 function drawSteps(){if(!P)return;const q=P.seqs[SQ];const pv=P.pvars||{};const pr=problems();
  const sy=$('stepsview').scrollTop;

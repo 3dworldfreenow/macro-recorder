@@ -157,6 +157,16 @@ try:
     check(a.get("ok"), f"run step number 1: {a.get('msg')}")
     time.sleep(3)
     wait_for(lambda: state()["state"] == "stopped", 20)
+    a = cmd("run_step", delay=0, step={"type": "read", "name": "Read the screen", "whole": True,
+                                       "mmode": "contains", "pattern": ""})
+    check(a.get("ok"), f"run a Read step: {a.get('msg')}")
+    rr = wait_for(lambda: (lambda r: r if r.get("title") else None)(
+        ui("GET", f"/ui/pc/Phone/runresult?id={a.get('id')}")), 30)
+    check(bool(rr), "📋 run report came back from the phone")
+    if rr:
+        check(len(rr.get("reads", [])) >= 1 and len(rr["reads"][0].get("text", "")) > 5,
+              f"report shows the text it read ({len(rr.get('reads', [{}])[0].get('text', ''))} letters)")
+        check(len(rr.get("pic", "")) > 5000, "report has the screen after")
     a = cmd("run_step", path=[9], one_based=True)
     check(not a.get("ok"), f"step 9 does not exist: {a.get('msg')}")
 
@@ -183,6 +193,10 @@ try:
             pg.screenshot(path=os.path.join(OUT, "10_server_phone_page.png"))
             check(pg.is_visible("text=◀ Back") and not pg.is_visible("text=⬆ Update app"),
                   "phone keys shown, PC-only buttons hidden")
+            pg.evaluate("lastRun(NAME)")
+            pg.wait_for_timeout(1500)
+            check(pg.is_visible(".rp"), "📋 result popup opens on the server page")
+            pg.screenshot(path=os.path.join(OUT, "12_server_run_result.png"))
             br.close()
     except ImportError:
         print("(playwright not installed - page picture skipped)")

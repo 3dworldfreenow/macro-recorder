@@ -245,6 +245,15 @@ a, _ = cmd("run_step", delay=0, step={"type": "set", "var": "n",
 check(a.get("ok"), f"run a step sent from the server ({a.get('msg')})")
 wait_for(lambda: log_lines("set n=42"), 15, "the step ran (n=42)")
 run_done()
+rr = wait_for(lambda: (lambda r: r if r.get("title") else None)(
+    ui("GET", f"/ui/pc/PC-1/runresult?id={a.get('id')}")), 20,
+    "📋 run report came back")
+if rr:
+    ch = {v["name"]: v["new"] for v in rr.get("changed", [])}
+    check(ch.get("n") == "42", f"report: n changed to 42 ({ch})")
+    check(rr.get("ok") is True, f"report: ok ({rr.get('end')})")
+    check(len(rr.get("did", [])) >= 1, f"report: what it did ({rr.get('did')})")
+    check(len(rr.get("pic", "")) > 5000, "report: screen picture after")
 a, _ = cmd("run_step", delay=0, step={"type": "group", "times": 2, "steps": [
     {"type": "set", "var": "g", "op_set": "+", "value": "5"}]})
 check(a.get("ok"), f"run a group ({a.get('msg')})")

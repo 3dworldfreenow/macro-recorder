@@ -8161,6 +8161,37 @@ class App:
         self._save_settings()
         return self.on_top
 
+    def _send_report(self, rp, end):
+        """📋 After ▶ Run from the server: what the step did, read, set."""
+        before = rp.pop("before", {})
+        changed = []
+        for k_, v_ in (rp.pop("vars", None) or {}).items():
+            if k_ in ("loop", "rep", "index"):
+                continue
+            nv = v_ if isinstance(v_, str) else fmt(v_)
+            ov = before.get(k_)
+            if ov is None or str(ov) != nv:
+                changed.append({"name": k_, "old": ov, "new": nv[:20000]})
+        rp["changed"] = changed
+        rp["end"] = str(end)
+        rp["ok"] = not str(end).startswith(("✖", "Stopped"))
+        rp["took"] = round(time.time() - rp.pop("t0"), 1)
+        pic = rp.pop("pic", True)
+
+        def work():
+            import base64 as _b64
+            if pic:
+                try:
+                    img, _ = screen_jpeg(1100, 60)
+                    rp["pic"] = _b64.b64encode(img).decode()
+                except Exception:
+                    pass
+            try:
+                _rhttp("POST", "/api/runresult", body=rp, timeout=30)
+            except Exception as e:
+                self.log(f"run report not sent: {e}")
+        threading.Thread(target=work, daemon=True).start()
+
     def startup_dialog(self):
         d = tk.Toplevel(self.root)
         d.title("Start-up & background")
@@ -8258,6 +8289,13 @@ class App:
                 return False, f"✖ {e}"
             if st.get("type") != "wait":
                 st["amin"] = st["amax"] = 0
+            # 📋 note what it does, to show the server a report at the end
+            self.report = {"id": c.get("id"), "t0": time.time(),
+                           "title": st.get("name") or describe(st),
+                           "type": st.get("type", ""), "did": [],
+                           "reads": [], "vars": None,
+                           "before": dict(self.gvars, **self.pvars),
+                           "pic": c.get("pic", True)}
             self._launch(lambda: self.work_sequence(
                 {"steps": [st], "loops": 1,
                  "delay": max(0, min(30, fnum(c.get("delay"), 1)))},
@@ -10891,6 +10929,11 @@ class App:
                 elif msg == "stop":
                     self.stop.set()
                 elif msg == "status":
+                    rp = getattr(self, "report", None)
+                    if rp is not None and val and (not rp["did"] or
+                                                   rp["did"][-1] != val) \
+                            and len(rp["did"]) < 300:
+                        rp["did"].append(str(val)[:600])
                     self.status.set(val)
                     if self.mini:
                         self.mini_status.config(text=val)
@@ -10910,11 +10953,22 @@ class App:
                     if 0 <= val < len(self.seqs) and val != self.cur:
                         self.switch_seq(val, save=False)
                 elif msg == "live":
+                    rp = getattr(self, "report", None)
+                    if rp is not None and "vars" in val:
+                        rp["vars"] = dict(val["vars"])
                     self.live.update(val)
                     self._refresh_mini()
                 elif msg == "cd":
                     self.live["cd"] = val
                 elif msg == "read":
+                    rp = getattr(self, "report", None)
+                    if rp is not None and val.get("final") and \
+                            len(rp["reads"]) < 60:
+                        rp["reads"].append({
+                            "text": str(val.get("text", ""))[:8000],
+                            "ok": val.get("ok"), "src": val.get("src", ""),
+                            "rule": val.get("rule", ""),
+                            "action": val.get("action", "")})
                     val["t"] = self.vnow()
                     self.live["read"] = val
                     self._refresh_mini()
@@ -10938,6 +10992,9 @@ class App:
                     APP_VARS[nm_] = tgt[nm_]
                     self._save_settings()
                 elif msg == "finished":
+                    rp, self.report = getattr(self, "report", None), None
+                    if rp is not None:
+                        self._send_report(rp, val)
                     self.pause.clear()
                     self.pause_btn.pack_forget()
                     self.close_mini()

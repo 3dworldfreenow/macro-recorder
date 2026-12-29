@@ -401,11 +401,14 @@ object Remote {
                 if (s2.optString("type") != "wait") s2.put("amin", 0).put("amax", 0)
                 val seq = JSONObject().put("name", "Test").put("loops", "1").put("steps", JSONArray().put(s2))
                 val d = c.optInt("delay", 1).coerceIn(0, 30)
+                val title = s2.optString("name").ifEmpty { K.describe(s2) }
+                val before = synchronized(Proj.lock) { HashMap(Proj.rawVars()) }
                 onMain {
                     val a = Api.activity
                     if (a != null) a.startRun(seq, true, d) else { Overlay.showPanel(ctx); Engine.start(ctx, seq, true, d) }
                 }
-                return true to "▶ running once: " + (s2.optString("name").ifEmpty { K.describe(s2) })
+                Thread { report(c.opt("id"), title, s2.optString("type"), before, d) }.start()
+                return true to "▶ running once: $title"
             }
             "steppics" -> return false to "📷 step pictures are not on the phone yet"
             "skip_step", "next_loop", "goto_step" -> return false to "not on the phone yet"
@@ -440,6 +443,48 @@ object Remote {
             }
         }
         return false to "unknown command"
+    }
+
+    /** 📋 Watch a ▶ Run from the server and send what it did, read and set. */
+    private fun report(id: Any?, title: String, type: String, before: Map<String, String>, delay: Int) {
+        val t0 = System.currentTimeMillis()
+        val did = JSONArray(); val reads = JSONArray()
+        var lastSt = ""; var lastRead = ""; var vars: Map<String, Any>? = null
+        val end = t0 + (delay + 6) * 1000L
+        while (!Engine.running && System.currentTimeMillis() < end) Thread.sleep(100)
+        while (true) {
+            val st = Engine.status
+            if (st.isNotEmpty() && st != lastSt && did.length() < 300) { did.put(st.take(600)); lastSt = st }
+            Engine.read?.let { r ->
+                val k = r.toString()
+                if (k != lastRead && reads.length() < 60) {
+                    lastRead = k
+                    reads.put(JSONObject().put("text", r.optString("full", r.optString("text")))
+                        .put("ok", r.optBoolean("ok")).put("src", "screen")
+                        .put("rule", Engine.liveDesc).put("action", r.optString("action")))
+                }
+            }
+            Engine.liveVars?.let { vars = HashMap(it) }
+            if (!Engine.running) break
+            Thread.sleep(150)
+        }
+        val endText = Engine.status
+        Engine.lastVars?.let { vars = it }
+        val changed = JSONArray()
+        for ((k, v) in vars ?: emptyMap()) {
+            if (k in setOf("loop", "rep", "index")) continue
+            val nv = if (v is String) v else K.fmt(v)
+            val ov = before[k]
+            if (ov == null || ov != nv) changed.put(JSONObject().put("name", k).put("old", ov ?: JSONObject.NULL).put("new", nv.take(20000)))
+        }
+        val r = JSONObject().put("id", id).put("title", title).put("type", type).put("did", did).put("reads", reads)
+            .put("changed", changed).put("end", endText).put("ok", endText.startsWith("✔"))
+            .put("took", Math.round((System.currentTimeMillis() - t0) / 100.0) / 10.0)
+        try {
+            Thread.sleep(400)
+            picture(1000, 60)?.let { r.put("pic", android.util.Base64.encodeToString(it.first, android.util.Base64.NO_WRAP)) }
+        } catch (_: Exception) {}
+        try { http("POST", "/api/runresult", json(r), timeout = 30) } catch (_: Exception) {}
     }
 
     /** ✔ Test connection with these settings (does not save them). */

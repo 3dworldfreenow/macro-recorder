@@ -29,6 +29,7 @@ object Engine {
     @Volatile var cd: Triple<Long, Double, String>? = null   // end ms, total, what
     @Volatile var read: JSONObject? = null
     @Volatile var liveVars: Map<String, Any>? = null
+    @Volatile var lastVars: Map<String, Any>? = null      // the variables when the last run ended
     @Volatile var counts = ""
     var logFile: File? = null
     var appCtx: Context? = null
@@ -168,6 +169,7 @@ object Engine {
                 val summary = if (reason.isEmpty()) "✔ Done · ${counts}" else "■ ${reason}"
                 log(if (reason.isEmpty() || reason == "done") "done" else "stopped $reason")
                 status(summary)
+                lastVars = liveVars?.let { HashMap(it) }
                 running = false; paused = false; now = -1; cd = null; liveVars = null; rev++
                 onDone?.let { f -> main.post { f(summary) } }
             }
@@ -328,7 +330,7 @@ object Engine {
                         val sv = st.optString("save_as")
                         if (sv.isNotEmpty()) K.numberFrom(st, text)?.let { c.vars[sv] = it; liveVars = HashMap(c.vars) }
                         log("seq ${c.loop} $sid read ${if (ok) "match" else "nomatch"}")
-                        read = JSONObject().put("text", text.take(240)).put("ok", ok).put("action", K.actionText(st, ok))
+                        read = JSONObject().put("text", text.take(240)).put("full", text.take(8000)).put("ok", ok).put("action", K.actionText(st, ok))
                         bump(c, "read")
                         val r = branch(st, ok, c, steps, nxt, "Read"); if (r.first != null) return r.first; sig = r.second; nxt = r.third
                     }
