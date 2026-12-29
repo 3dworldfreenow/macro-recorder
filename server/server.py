@@ -448,6 +448,7 @@ def summary(name):
             "step": s.get("step", ""), "loop": s.get("loop", ""),
             "status": s.get("status", ""), "error": s.get("error", ""),
             "read": s.get("read", ""), "vars": s.get("vars", {}),
+            "ai": s.get("ai"),
             "counts": s.get("counts", {}), "projects": s.get("projects", []),
             "keys_allowed": bool(s.get("keys_allowed")),
             "version": s.get("version", ""), "pc": s.get("pc", ""),
@@ -1151,7 +1152,8 @@ input,select{font-size:16px;padding:9px;border:2px solid #d5dcf2;border-radius:1
 .dot{display:inline-block;width:11px;height:11px;border-radius:50%;margin-right:6px}
 .running{background:#10b981}.paused{background:#f59e0b}.stopped{background:#94a3b8}
 .offline{background:#e11d48}
-.muted{color:#64748b;font-size:13px}.grid{display:grid;gap:12px}
+.muted{color:#64748b;font-size:13px}.aibox{margin-top:10px;border:1px solid #c7d2fe;background:#eef2ff;border-radius:12px;padding:10px 12px}
+.aibox.bad{border-color:#fecaca;background:#fef2f2}.aibox pre{white-space:pre-wrap;word-break:break-word;margin:8px 0 0;font:14px/1.45 system-ui,sans-serif;max-height:320px;overflow:auto;background:#fff;border-radius:10px;padding:10px}.grid{display:grid;gap:12px}
 html,body{overflow-x:hidden}input,select{min-width:0;max-width:100%}
 .row{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
 @media(max-width:640px){main{padding:8px}.card{padding:12px;border-radius:12px}
@@ -1292,6 +1294,10 @@ transform:translate(-50%,-50%)}
 <div>
  <div class=card><div id=head style="font-size:18px;font-weight:600"></div>
   <div id=step class=muted></div><div id=read class=muted></div>
+  <div id=aibox class=aibox style="display:none"><div class=row style="gap:8px;align-items:center">
+   <b id=aihd>🤖 Last AI reply</b><span id=aiwhen class=muted style="flex:1"></span>
+   <button onclick="aiCopy(this)">⧉ Copy</button><button onclick="aiMail()">✉ The mail it answered</button></div>
+   <pre id=aitext></pre></div>
   <div id=err style="color:#e11d48"></div></div>
  <div class=card><div class=shothead>
   <b>📺 Screen</b><span id=shotinfo class=muted></span><span style="flex:1"></span>
@@ -1429,6 +1435,8 @@ async function cmd(c,args){
  a.textContent='… '+c+' waiting for the PC (it checks every 15 s, faster in ⚡ Live)';
 }
 function key(k){if(k)cmd('key',{key:k})}
+function aiCopy(b){const A=window._ai;if(!A)return;navigator.clipboard.writeText(A.text||'').then(()=>{b.textContent='✔ Copied';setTimeout(()=>b.textContent='⧉ Copy',1200)})}
+function aiMail(){const A=window._ai;alert(A&&A.mail?'The text the AI read:\\n\\n'+A.mail:'(no mail text was kept)')}
 function typeText(){let t=document.getElementById('txt'); if(t.value){cmd('type',{text:t.value}); t.value=''}}
 function gotoStep(){let n=prompt('Go to step number:'); if(n)cmd('goto_step',{n:+n})}
 function runStep(){let n=prompt('Run which step once? (in the open sequence)\\nA number like 3 - or 3.2 for sub-step 2 of group 3. A group runs all its sub-steps.');
@@ -1457,6 +1465,13 @@ async function tick(){
  document.getElementById('head').textContent=(S.project||'-')+(S.sequence?'  ·  '+S.sequence:'')+(S.loop?'  ·  loop '+S.loop:'');
  document.getElementById('step').textContent=S.step||S.status||'';
  document.getElementById('read').textContent=S.read?'Last read: '+S.read:'';
+ const A=S.ai,ab=document.getElementById('aibox');window._ai=A;
+ if(A&&(A.text||A.err)){ab.style.display='';ab.className='aibox'+(A.ok?'':' bad');
+  document.getElementById('aihd').textContent=A.ok?(A.how=='Gemini'?'🤖 AI reply':'💬 Ready reply')+' → {'+(A.var||'reply')+'}':'✖ AI reply failed';
+  const ago=A.time?Math.max(0,Math.round(Date.now()/1000-A.time)):0;
+  document.getElementById('aiwhen').textContent=(A.how?A.how+' · ':'')+(ago<60?ago+' s ago':ago<3600?Math.round(ago/60)+' min ago':new Date(A.time*1000).toLocaleString());
+  const t=document.getElementById('aitext'),v=A.ok?A.text:A.err;if(t.textContent!==v)t.textContent=v}
+ else ab.style.display='none';
  document.getElementById('err').textContent=S.error?'⚠ '+S.error:'';
  document.getElementById('kbinfo').textContent=S.keys_allowed?'':'(turned off on this PC: KeyPresser → ☁ Connect → Allow remote keyboard)';
  img.className=S.keys_allowed?'click':'';

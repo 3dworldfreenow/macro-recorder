@@ -7975,6 +7975,7 @@ class App:
                              0 <= self.cur < len(self.seqs) else ""),
                 "step": lv.get("step", "") if run else "", "status": st,
                 "read": str(rd.get("text", ""))[:300],
+                "ai": self._ai_snap(),
                 "error": st if st.startswith("✖") else "",
                 "vars": {k: (v[:200] if isinstance(v, str) else fmt(v))
                          for k, v in list(vs.items())[:60]},
@@ -8164,6 +8165,15 @@ class App:
         self._pin_look()
         self._save_settings()
         return self.on_top
+
+    def _ai_snap(self):
+        a = getattr(self, "last_ai", None)
+        if not a:
+            return None
+        return {"text": str(a.get("text", ""))[:8000], "ok": a.get("ok"),
+                "var": a.get("var"), "how": a.get("how"),
+                "err": a.get("err", ""), "mail": a.get("mail", "")[:3000],
+                "time": a.get("time")}
 
     def _send_report(self, rp, end):
         """📋 After ▶ Run from the server: what the step did, read, set."""
@@ -9887,8 +9897,9 @@ class App:
                 src = {"uia": "Windows text", "ocr": "OCR"}.get(r["src"],
                                                                 r["src"])
                 txt = r["text"] or "(no text found)"
-                if len(txt) > 90:
-                    txt = txt[:90] + "…"
+                lim = 600 if str(r.get("rule", "")).startswith("AI") else 90
+                if len(txt) > lim:                 # 🤖 AI replies: show more
+                    txt = txt[:lim] + "…"
                 self.mi_read_text.config(
                     text=f"\u201c{txt}\u201d" + (f"   [{src}]" if src else ""))
                 self.mi_read_rule.config(text=f"Rule: {r['rule']}")
@@ -10604,9 +10615,14 @@ class App:
                 else:
                     self.log(f"seq {loop} {sid} ai fail {err}")
                 self.q.put(("live", {"vars": dict(ctx["vars"])}))
+                self.q.put(("ai", {"text": out if ok else "", "ok": ok,
+                                   "var": nm_, "how": how if ok else "",
+                                   "err": "" if ok else str(err),
+                                   "mail": (text or "")[:3000],
+                                   "time": time.time()}))
                 self.q.put(("read", {
                     "text": (f"{'🤖' if how == 'Gemini' else '💬'} "
-                             f"{out[:120]}" if ok else f"✖ {err}"),
+                             f"{out[:600]}" if ok else f"✖ {err}"),
                     "src": how if ok else "Gemini", "ok": ok,
                     "rule": f"AI → {{{nm_}}}", "final": True,
                     "action": action_text(st, ok)}))
@@ -10973,6 +10989,10 @@ class App:
                     self._refresh_mini()
                 elif msg == "cd":
                     self.live["cd"] = val
+                elif msg == "ai":
+                    self.last_ai = val            # 🤖 shown on the server
+                    if self.remote:
+                        self.remote.wake.set()     # tell the server now
                 elif msg == "read":
                     rp = getattr(self, "report", None)
                     if rp is not None and val.get("final") and \

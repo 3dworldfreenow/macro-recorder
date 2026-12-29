@@ -254,6 +254,16 @@ if rr:
     check(rr.get("ok") is True, f"report: ok ({rr.get('end')})")
     check(len(rr.get("did", [])) >= 1, f"report: what it did ({rr.get('did')})")
     check(len(rr.get("pic", "")) > 5000, "report: screen picture after")
+a, _ = cmd("run_step", delay=0, step={
+    "type": "ai", "ai_src": "text", "ai_text": "Please pay the invoice today",
+    "save_as": "reply", "min_words": 3, "ready_mode": "only",
+    "ready": [{"words": "bill | invoice", "replies": ["Thanks, I will pay it today."]}],
+    "on_yes": "Continue", "on_no": "Stop"})
+check(a.get("ok"), f"run an AI (ready reply) step ({a.get('msg')})")
+ai = wait_for(lambda: (state().get("ai") or {}).get("text"), 20,
+              "🤖 the AI reply shows on the server page")
+check(ai == "Thanks, I will pay it today.", f"…the full reply: {ai!r}")
+run_done()
 a, _ = cmd("run_step", delay=0, step={"type": "group", "times": 2, "steps": [
     {"type": "set", "var": "g", "op_set": "+", "value": "5"}]})
 check(a.get("ok"), f"run a group ({a.get('msg')})")
