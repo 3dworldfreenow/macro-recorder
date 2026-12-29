@@ -20,7 +20,7 @@ jobs:
           python-version: "3.12"
       - name: Install packages
         run: |
-          python -m pip install pynput pyinstaller pillow comtypes winrt-runtime winrt-Windows.Foundation winrt-Windows.Foundation.Collections winrt-Windows.Media.Ocr winrt-Windows.Graphics.Imaging winrt-Windows.Storage.Streams winrt-Windows.Globalization
+          python -m pip install opencv-python-headless numpy pynput pyinstaller pillow comtypes winrt-runtime winrt-Windows.Foundation winrt-Windows.Foundation.Collections winrt-Windows.Media.Ocr winrt-Windows.Graphics.Imaging winrt-Windows.Storage.Streams winrt-Windows.Globalization
           python -c "import comtypes.client; comtypes.client.GetModule('UIAutomationCore.dll'); from comtypes.gen import UIAutomationClient; print('UIA ok')"
       - name: Build (folder + single exe)
         env:
@@ -641,6 +641,20 @@ jobs:
           if ($clicks -ne "Back,JohnAccept,MaryAccept,JohnAccept,MaryAccept") { throw "wrong buttons clicked" }
           if ($order -ne "1:found,2:found,3:found,4:found,5:notfound,7:found") { throw "wrong step order" }
           "FIND TEST PASSED"
+
+      - name: Test 🖼 Find picture (matching)
+        shell: pwsh
+        run: |
+          $env:PYTHONIOENCODING = "utf-8"
+          python tests\picture_match_test.py
+          if ($LASTEXITCODE -ne 0) { throw "picture matching failed" }
+
+      - name: Test 🖼 Find picture & click (real window, offset, not found, just check)
+        shell: pwsh
+        run: |
+          $env:PYTHONIOENCODING = "utf-8"
+          python tests\picture_click_test.py
+          if ($LASTEXITCODE -ne 0) { throw "picture click test failed" }
 
       - name: Test Find Random (Count -> Group x round(N*40/100+1) -> random new each time)
         shell: pwsh

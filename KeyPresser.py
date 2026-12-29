@@ -24,6 +24,7 @@ _sys.coinit_flags = 0          # comtypes: use a multithreaded COM apartment
 
 import argparse
 import ast
+import base64
 import ctypes
 import math
 import re
@@ -357,7 +358,19 @@ def validate_step(st, depth=0):
             _regex_ok(st.get("pattern", ""))
         if st.get("save_as") and not VAR_RE.match(st["save_as"]):
             _bad("save the number as: one word, like n or unread")
+    elif k == "find" and st.get("look") == "picture":
+        if not str(st.get("img", "")).strip():
+            _bad("✂ cut the picture to find first")
+        if len(str(st["img"])) > 1_500_000:
+            _bad("the picture is too big - cut a smaller part")
+        st["conf"] = max(50.0, min(100.0, fnum(st.get("conf", 85), 85)))
+        ch = max(0.0, min(100.0, fnum(st.get("chance", 100), 100)))
+        if ch < 100:
+            st["chance"] = ch
+        else:
+            st.pop("chance", None)
     elif k == "find":
+        st.pop("look", None)
         if not str(st.get("keyword", "")).strip():
             _bad("type the word to find")
         if st.get("fmode") == "regex":
@@ -2605,6 +2618,98 @@ def choose_target(matches, st, anchors=()):
     return ms[0], ms
 
 
+# ---------------------------------------------------------- 🖼 picture
+def _tpl_from_b64(b64):
+    import numpy as np
+    import cv2
+    raw = base64.b64decode(str(b64).split(",")[-1])
+    im = cv2.imdecode(np.frombuffer(raw, np.uint8), cv2.IMREAD_COLOR)
+    if im is None:
+        raise ValueError("the picture can't be read - cut it again")
+    return im
+
+
+def match_picture(screen, tpl, conf=85, scales=False, limit=60):
+    """Where tpl (BGR) is in screen (BGR). Returns matches like Find's:
+    [{"text": "93%", "rect": (l, t, r, b), "score": 0.93}] in screen
+    pixels (offset 0,0). Every place is found once (no near repeats)."""
+    import numpy as np
+    import cv2
+    need = max(0.5, min(1.0, fnum(conf, 85) / 100.0))
+    sh, sw = screen.shape[:2]
+    out = []
+    for sc in ((1.0, 0.9, 1.1, 0.8, 1.25, 0.75, 1.5, 0.67) if scales
+               else (1.0,)):
+        t = tpl if sc == 1.0 else cv2.resize(
+            tpl, None, fx=sc, fy=sc,
+            interpolation=cv2.INTER_AREA if sc < 1 else cv2.INTER_LINEAR)
+        th, tw = t.shape[:2]
+        if th < 4 or tw < 4 or th > sh or tw > sw:
+            continue
+        if float(t.std()) < 2.0:          # one flat colour: compare plainly
+            r = 1.0 - cv2.matchTemplate(screen, t, cv2.TM_SQDIFF_NORMED)
+        else:
+            r = cv2.matchTemplate(screen, t, cv2.TM_CCOEFF_NORMED)
+        r = np.nan_to_num(r, nan=0.0, posinf=0.0, neginf=0.0)
+        ys, xs = np.where(r >= need)
+        if len(xs) > 4000:                # a busy screen: best ones first
+            k = np.argsort(r[ys, xs])[::-1][:4000]
+            ys, xs = ys[k], xs[k]
+        for y, x in zip(ys.tolist(), xs.tolist()):
+            out.append((float(r[y, x]), x, y, tw, th))
+    out.sort(key=lambda m: -m[0])
+    keep = []
+    for sc_, x, y, tw, th in out:
+        cx, cy = x + tw / 2, y + th / 2
+        if any(abs(cx - (k[1] + k[3] / 2)) < max(tw, k[3]) / 2 and
+               abs(cy - (k[2] + k[4] / 2)) < max(th, k[4]) / 2 for k in keep):
+            continue
+        keep.append((sc_, x, y, tw, th))
+        if len(keep) >= limit:
+            break
+    return [{"text": f"{round(sc_ * 100)}%", "full": "",
+             "rect": (x, y, x + tw, y + th), "score": round(sc_, 3),
+             "src": "picture"} for sc_, x, y, tw, th in keep]
+
+
+def picture_targets(st):
+    """🖼 Find picture: (matches, source, error) for the step's area."""
+    import numpy as np
+    try:
+        x0, y0, w, h = [int(v) for v in find_area(st)]
+        raw, W, H = _grab_bgra(x0, y0, w, h)
+        scr = np.frombuffer(raw, np.uint8).reshape(H, W, 4)[:, :, :3]
+        ms = match_picture(np.ascontiguousarray(scr),
+                           _tpl_from_b64(st.get("img", "")),
+                           st.get("conf", 85), bool(st.get("scales")))
+    except ImportError:
+        return [], "", "picture search is not in this build"
+    except Exception as e:
+        return [], "", str(e)
+    for m in ms:
+        l, t, r, b = m["rect"]
+        m["rect"] = (l + x0, t + y0, r + x0, b + y0)
+    return ms, "picture", ""
+
+
+def cut_picture(l, t, r, b, maxside=600):
+    """✂ The screen inside a box as a small PNG (base64)."""
+    w, h = int(r - l), int(b - t)
+    if w < 4 or h < 4:
+        raise ValueError("the box is too small")
+    if w > maxside or h > maxside:
+        raise ValueError(f"the box is too big ({w}×{h}) - cut just the "
+                         f"icon or button (up to {maxside}×{maxside})")
+    import io
+    from PIL import Image
+    raw, W, H = _grab_bgra(l, t, w, h)
+    buf = io.BytesIO()
+    Image.frombytes("RGBA", (W, H), raw, "raw", "BGRA").convert("RGB").save(
+        buf, "PNG", optimize=True)
+    png = buf.getvalue()
+    return base64.b64encode(png).decode(), W, H
+
+
 def find_targets(st):
     """Search the screen for the step's keyword.
     Returns (target or None, all matches in order, source, error)."""
@@ -2612,6 +2717,10 @@ def find_targets(st):
     whole = st.get("whole", True)
     mode, kw = st.get("fmode", "contains"), st.get("keyword", "")
     method = st.get("method", "auto")
+    if st.get("look") == "picture":
+        ms, src, err = picture_targets(st)
+        target, ordered = choose_target(ms, st)
+        return target, ordered, src, err
 
     def work():
         ms, src, err = _find_raw(method, mode, kw, area, whole,
@@ -2651,6 +2760,12 @@ def count_on_screen(st):
 
 def find_rule_text(st):
     w = st.get("which", "first")
+    if st.get("look") == "picture":
+        wh = (f"{st.get('img_w', '?')}×{st.get('img_h', '?')}")
+        w = {"number": f"#{int(fnum(st.get('n', 1), 1))}"}.get(w, w)
+        return (f"🖼 picture {wh} ≥ {fmt(fnum(st.get('conf', 85), 85))}%"
+                + (" (any size)" if st.get("scales") else "")
+                + f" · {w}" + ("" if st.get("whole", True) else " · in area"))
     if w == "number":
         w = f"#{int(fnum(st.get('n', 1), 1))}"
     elif w == "next to word":
@@ -4353,6 +4468,12 @@ class StepDialog(Dialog):
         self.c_test = tk.StringVar(value="")
         self.f_kw = tk.StringVar(value=s.get("keyword", ""))
         self.f_not = tk.StringVar(value=s.get("not_kw", ""))
+        self.f_look = tk.StringVar(value="🖼 Picture" if s.get("look") ==
+                                   "picture" else "🔤 Words")
+        self.f_img = s.get("img", "")
+        self.f_imgwh = (s.get("img_w"), s.get("img_h"))
+        self.f_conf = tk.StringVar(value=fmt(fnum(s.get("conf", 85), 85)))
+        self.f_scales = tk.BooleanVar(value=bool(s.get("scales")))
         self.f_mode = tk.StringVar(value={"equals": "Equals",
                                           "regex": "Regex"}.get(
             s.get("fmode"), "Contains"))
@@ -4694,8 +4815,13 @@ class StepDialog(Dialog):
 
         # --- find & click panel
         fp = self.find_panel = tk.Frame(self.area, bg=self.BG)
-        self.label(fp, "Find this word / button:").pack(anchor="w")
-        kr = tk.Frame(fp, bg=self.BG)
+        self.label(fp, "Look for:").pack(anchor="w")
+        Choice(fp, self.f_look, ["🔤 Words", "🖼 Picture"], cols=2,
+               size=11).pack(fill="x", pady=(2, 6))
+        fw = self.f_words = tk.Frame(fp, bg=self.BG)
+        fw.pack(fill="x")
+        self.label(fw, "Find this word / button:").pack(anchor="w")
+        kr = tk.Frame(fw, bg=self.BG)
         kr.pack(fill="x", pady=(2, 4))
         ke = tk.Entry(kr, textvariable=self.f_kw, font=(FONT, sz(14)),
                       **FIELD)
@@ -4706,19 +4832,44 @@ class StepDialog(Dialog):
                                                         e_.icursor("end"),
                                                         e_.focus_set()),
                     size=11, padx=8, pady=4).pack(side="left", padx=(6, 0))
-        Choice(fp, self.f_mode, ["Contains", "Equals", "Regex"], cols=3,
+        Choice(fw, self.f_mode, ["Contains", "Equals", "Regex"], cols=3,
                size=11).pack(fill="x", pady=(0, 2))
-        self.label(fp, "✖ But not (skip a match whose text has these - "
+        self.label(fw, "✖ But not (skip a match whose text has these - "
                        "like Leave site):", size=11).pack(anchor="w",
                                                          pady=(4, 0))
-        tk.Entry(fp, textvariable=self.f_not, font=(FONT, sz(13)),
+        tk.Entry(fw, textvariable=self.f_not, font=(FONT, sz(13)),
                  **FIELD).pack(fill="x", pady=(2, 4), ipady=sz(4))
-        self.label(fp, "Tip: Equals is best for short button words like "
+        self.label(fw, "Tip: Equals is best for short button words like "
                        "\u201cBack\u201d.  Several words: put | between "
                        "them (Accept | OK | Yes) - any of them is found.",
                    size=10, bold=False, fg="#666").pack(anchor="w")
-        self.box_buttons(fp, after=lambda: self.f_whole.set(False)
-                         ).pack(fill="x", pady=(8, 4))
+        # 🖼 picture
+        fq = self.f_pic = tk.Frame(fp, bg=self.BG)
+        self.label(fq, "The picture to find:").pack(anchor="w")
+        pr_ = tk.Frame(fq, bg=self.BG)
+        pr_.pack(fill="x", pady=(2, 4))
+        self.f_thumb = tk.Label(pr_, bg="#ffffff", relief="solid", bd=1,
+                                text="no picture yet", fg="#888",
+                                font=(FONT, sz(10)))
+        self.f_thumb.pack(side="left", padx=(0, 8))
+        big_button(pr_, "✂  Cut it from the screen", self.cut_picture,
+                   bg="#7c3aed", abg="#8b5cf6", size=11, pady=7
+                   ).pack(side="left")
+        cf_ = tk.Frame(fq, bg=self.BG)
+        cf_.pack(anchor="w", pady=(2, 2))
+        self.label(cf_, "Match at least  ").pack(side="left")
+        NumField(cf_, self.f_conf, step=5, minv=50, maxv=100, width=4
+                 ).pack(side="left")
+        self.label(cf_, " %   (85 is good)", bold=False).pack(side="left")
+        Toggle(fq, "Also find it bigger / smaller (other zoom)",
+               self.f_scales).pack(fill="x", pady=(2, 2))
+        self.label(fq, "Drag a tight box round the icon / arrow / button - "
+                       "only the part that always looks the same.",
+                   size=10, bold=False, fg="#666").pack(anchor="w")
+        self.f_look.trace_add("write", lambda *a: self._show_look())
+        self.f_boxrow = self.box_buttons(
+            fp, after=lambda: self.f_whole.set(False))
+        self.f_boxrow.pack(fill="x", pady=(8, 4))
         Toggle(fp, "Search the whole screen", self.f_whole
                ).pack(fill="x")
         self.f_area = tk.Frame(fp, bg=self.BG)
@@ -5605,6 +5756,58 @@ class StepDialog(Dialog):
         elif var.get() == "Open project" and pr is not None:
             pr.pack(after=after, fill="x", pady=(4, 0))
 
+    def _show_look(self):
+        if not hasattr(self, "f_boxrow"):
+            return
+        pic = self.f_look.get().endswith("Picture")
+        self.f_words.pack_forget()
+        self.f_pic.pack_forget()
+        (self.f_pic if pic else self.f_words).pack(fill="x",
+                                                   before=self.f_boxrow)
+        self._thumb()
+
+    def _thumb(self):
+        if not self.f_img:
+            self.f_thumb.config(image="", text="no picture yet", width=14)
+            return
+        try:
+            ph = tk.PhotoImage(data=self.f_img)
+            k = max(1, -(-max(ph.width(), ph.height()) // 220))
+            if k > 1:
+                ph = ph.subsample(k, k)
+            self._thumb_ph = ph
+            self.f_thumb.config(image=ph, text="", width=0)
+        except Exception:
+            self.f_thumb.config(image="", text="(picture)", width=14)
+
+    def cut_picture(self):
+        """✂ Drag a box round the icon - its picture is saved in the step."""
+        self.grab_release()
+        wins = self.chain()
+
+        def done(box):
+            def back():
+                for w in reversed(wins[1:]):
+                    w.deiconify()
+                self.deiconify()
+                self.lift()
+                self.grab_set()
+            if not box:
+                return back()
+
+            def grab():
+                try:
+                    self.f_img, w_, h_ = cut_picture(*[int(v) for v in box])
+                    self.f_imgwh = (w_, h_)
+                except Exception as e:
+                    back()
+                    messagebox.showerror("Picture", str(e), parent=self)
+                    return
+                back()
+                self._thumb()
+            self.after(250, grab)              # the dim screen goes first
+        draw_box_on_screen(wins[-1], done, hide=wins)
+
     def _show_find(self):
         if not hasattr(self, "f_after_area"):
             return
@@ -5621,7 +5824,12 @@ class StepDialog(Dialog):
             row.pack(fill="x", pady=(2, 0), before=self.f_click_lbl)
 
     def _find_step(self):
-        return {"keyword": self.f_kw.get().strip(),
+        pic = self.f_look.get().endswith("Picture")
+        extra = ({"look": "picture", "img": self.f_img,
+                  "img_w": self.f_imgwh[0], "img_h": self.f_imgwh[1],
+                  "conf": max(50, min(100, fnum(self.f_conf.get(), 85))),
+                  "scales": self.f_scales.get()} if pic else {})
+        return dict(extra, **{"keyword": self.f_kw.get().strip(),
                 "not_kw": self.f_not.get().strip(),
                 "fmode": self.f_mode.get().lower(),
                 "whole": self.f_whole.get(),
@@ -5641,7 +5849,7 @@ class StepDialog(Dialog):
                 "near": self.f_near.get().strip(),
                 "button": self.btn.get(),
                 "dx": int(fnum(self.f_dx.get())),
-                "dy": int(fnum(self.f_dy.get()))}
+                "dy": int(fnum(self.f_dy.get()))})
 
     def test_find(self):
         fs = self._find_step()
@@ -5977,6 +6185,7 @@ class StepDialog(Dialog):
             self.after_match.pack(fill="x")
         elif k == "find":
             self.find_panel.pack(fill="x")
+            self._show_look()
             self.yes_title.set("✔ If found (after clicking it):")
             self.no_title.set("✖ If not found:")
             self.after_match.pack(fill="x")
@@ -6149,11 +6358,15 @@ class StepDialog(Dialog):
             ch_ = max(0, min(100, fnum(self.f_chance.get(), 100)))
             if ch_ < 100:
                 st["chance"] = ch_
-            if not st["keyword"]:
+            if st.get("look") == "picture" and not st.get("img"):
+                messagebox.showerror("Step", "✂ Cut the picture to find "
+                                     "first", parent=self)
+                return
+            if not st["keyword"] and st.get("look") != "picture":
                 messagebox.showerror("Step", "Type the word to find",
                                      parent=self)
                 return
-            if st["fmode"] == "regex":
+            if st["fmode"] == "regex" and st.get("look") != "picture":
                 try:
                     re.compile(st["keyword"])
                 except re.error as e:
@@ -7610,6 +7823,25 @@ class App:
                 else:
                     finish()
             self.root.after(350, lambda: draw_box_on_screen(self.root, got))
+        elif kind == "cut":
+            # ✂ drag a box round an icon / button: its picture for Find
+            self._web_min(True)
+
+            def got_cut(box):
+                if not box:
+                    return finish()
+
+                def grab():
+                    try:
+                        l_, t_, r_, b_ = [int(v) for v in box]
+                        img, w_, h_ = cut_picture(l_, t_, r_, b_)
+                        finish(img=img, w=w_, h=h_, x=int((l_ + r_) / 2),
+                               y=int((t_ + b_) / 2))
+                    except Exception as e:
+                        finish(error=str(e))
+                self.root.after(250, grab)     # let the dim screen go first
+            self.root.after(350, lambda: draw_box_on_screen(self.root,
+                                                            got_cut))
         elif kind == "show":
             x, y = fnum(c.get("x")), fnum(c.get("y"))
             w, h = fnum(c.get("aw"), 300), fnum(c.get("ah"), 60)
@@ -10788,8 +11020,9 @@ class App:
                     l_, t_, r_, b_ = target["rect"]
                     cx = int((l_ + r_) / 2) + int(fnum(st.get("dx", 0)))
                     cy = int((t_ + b_) / 2) + int(fnum(st.get("dy", 0)))
-                    self.do_click(cx, cy, st.get("button", "Left"), True)
-                    n["click"] += 1
+                    if st.get("button") != "None":      # None = just check
+                        self.do_click(cx, cy, st.get("button", "Left"), True)
+                        n["click"] += 1
                     self.log(f"seq {loop} {sid} find found {cx} {cy} "
                              f"{target['text']!r}")
                 elif ok is not None:
@@ -10910,9 +11143,10 @@ class App:
         end = self.vnow() + limit
         target, ms, src = None, [], ""
         if limit > 0:
-            self.q.put(("cd", (end, limit, f"looking for "
-                                           f"\u201c{st.get('keyword', '')}"
-                                           f"\u201d")))
+            self.q.put(("cd", (end, limit, "looking for the 🖼 picture"
+                               if st.get("look") == "picture" else
+                               f"looking for \u201c{st.get('keyword', '')}"
+                               f"\u201d")))
         while not self.stop.is_set():
             self.gate()
             target, ms, src, err = self.find_now(st)

@@ -456,7 +456,7 @@ function DEF(t,M){return ({
  link:{url:'',browser:'',profile_dir:'',profile_name:'',maximize:true,new_window:false,private:false,amin:3,amax:5},
  wait:{amin:2,amax:2},
  read:{x:600,y:400,aw:300,ah:60,method:'auto',whole:ANDROID,mmode:'contains',pattern:'',op:'>',num:0,allw:false,save_as:'',timeout:0,on_yes:'Continue',on_no:'Stop',amin:0,amax:1},
- find:{keyword:'',fmode:'contains',whole:ANDROID,x:600,y:400,aw:600,ah:400,method:'auto',which:'first',n:1,nx:0,ny:0,near:'',button:'Left',dx:0,dy:0,timeout:0,on_yes:'Continue',on_no:'Stop',amin:0,amax:1},
+ find:{keyword:'',fmode:'contains',whole:ANDROID,x:600,y:400,aw:600,ah:400,method:'auto',which:'first',n:1,nx:0,ny:0,near:'',button:'Left',dx:0,dy:0,timeout:0,look:'',conf:85,scales:false,on_yes:'Continue',on_no:'Stop',amin:0,amax:1},
  count:{by:'count',keyword:'',fmode:'contains',whole:ANDROID,x:600,y:400,aw:600,ah:400,method:'auto',save_as:'count',use:'save',use_step:1,use_seq:'',use_n:'',op:'any',num:0,timeout:0,on_yes:'Continue',on_no:'Stop',amin:0,amax:1},
  paste:{click_first:false,cx:0,cy:0,source:'fixed',text:'',x:600,y:400,aw:300,ah:60,method:'auto',pmode:'contains',pairs:[{find:'',paste:''}],nomatch:'default',default:'',enter:false,how:'paste',amin:0,amax:1},
  group:{steps:[],times:1,tmin:0.5,tmax:1,amin:0,amax:1},
@@ -475,7 +475,7 @@ function readyEx(id){const E=EDS[id].E;E.ready_text=(E.ready_text?E.ready_text+'
 function N(id,k,v){V(id,k,v===''?'':(isNaN(+v)?v:+v))}
 function R(id){EDS[id].render()}
 function chips(id,k,opts,cb){const E=EDS[id].E;return `<div class="chips">${opts.map(o=>{const [v,t]=Array.isArray(o)?o:[o,o];
-  return `<button class="chip ${String(E[k])===String(v)?'on':''}" onclick='V(${id},"${k}",${JSON.stringify(v)});${cb||''}R(${id})'>${esc(t)}</button>`}).join('')}</div>`}
+  return `<button class="chip ${String(E[k]??'')===String(v)?'on':''}" onclick='V(${id},"${k}",${JSON.stringify(v)});${cb||''}R(${id})'>${esc(t)}</button>`}).join('')}</div>`}
 function tog(id,k,t){const E=EDS[id].E;return `<div class="tog ${E[k]?'on':''}" onclick='V(${id},"${k}",${!E[k]});R(${id})'><i></i>${esc(t)}</div>`}
 function inp(id,k,ph,cls){const E=EDS[id].E;return `<input class="in ${cls||'w'}" value="${esc(E[k]??'')}" placeholder="${esc(ph||'')}" oninput='V(${id},"${k}",this.value)'>`}
 function num(id,k,cls){const E=EDS[id].E;return `<input class="in ${cls||'n'}" inputmode="decimal" value="${esc(E[k]??'')}" oninput='N(${id},"${k}",this.value)'>`}
@@ -488,6 +488,8 @@ async function pickInto(id,kx,ky){const r=await job('pick');if(r.x!=null){V(id,k
 async function boxInto(id){const r=await job('box');if(r.x!=null){const E=EDS[id].E;Object.assign(E,{x:r.x,y:r.y,aw:r.aw,ah:r.ah});
   if('whole' in E)E.whole=false;R(id);toast('▭ box '+r.aw+'×'+r.ah)}}
 function showBox(id){const E=EDS[id].E;job('show',{x:E.x,y:E.y,aw:E.aw,ah:E.ah})}
+async function cutInto(id){const r=await job('cut');if(r.error)return toast('✖ '+r.error);if(!r.img)return;
+ Object.assign(EDS[id].E,{img:r.img,img_w:r.w,img_h:r.h});EDS[id].dirty=true;R(id);toast('✂ Picture cut: '+r.w+'×'+r.h)}
 function boxUI(id,txt){const E=EDS[id].E;return `<div class="f"><button class="btn-add mini" onclick="boxInto(${id})">▭ Draw box on screen</button>
   <button class="mini" onclick="showBox(${id})">👁 Show box</button><button class="mini" onclick="pickInto(${id},'x','y')">📍 Pick centre</button></div>
   ${F('Centre X / Y',num(id,'x')+num(id,'y'))}${F('Box W / H',num(id,'aw')+num(id,'ah'))}${txt?`<div class="hint">${txt}</div>`:''}`}
@@ -542,11 +544,20 @@ const PANELS={
    if(E.which=='number')w=F('Number',num(id,'n'));
    if(E.which=='nearest')w=`<div class="f"><button class="mini" onclick="pickInto(${id},'nx','ny')">📍 Pick the spot</button>${num(id,'nx')}${num(id,'ny')}</div>`;
    if(E.which=='next to word')w=F('Word near it',inp(id,'near','like Mary'));
-   return sec('🎯 Find this word / button',`<div class="f">${inp(id,'keyword','Accept | OK | Yes')}</div>`+chips(id,'fmode',[['contains','Contains'],['equals','Equals'],['regex','Regex']])
-     +F('✖ But not',inp(id,'not_kw','Leave site | Cancel'))+`<div class="hint">Skips a match whose text has any of these words - like <b>-word</b> in Google.</div>`)
-    +sec('🔍 Where',tog(id,'whole','Search the whole screen')+(E.whole?'':boxUI(id))+methodUI(id))
+   const pic=E.look=='picture';
+   return sec('🎯 Look for',chips(id,'look',[['','🔤 Words'],['picture','🖼 Picture']]))
+    +(pic?sec('🖼 The picture to find',`<div class="f" style="align-items:center;gap:12px">${E.img?`<img src="data:image/png;base64,${E.img}" style="max-width:260px;max-height:160px;border:2px solid var(--line);border-radius:8px;background:#fff;image-rendering:pixelated">
+       <span class="hint">${E.img_w||'?'}×${E.img_h||'?'} px</span>`:'<span class="hint">No picture yet.</span>'}
+       <button class="btn-add mini" onclick="cutInto(${id})">✂ ${E.img?'Cut again':'Cut it from the screen'}</button></div>
+     <div class="hint">Drag a tight box round the icon, arrow or button - only the part that always looks the same.</div>`
+     +F('Match at least',num(id,'conf')+'%')+`<div class="hint">85% is good. Lower = also finds look-alikes; higher = only the exact picture.</div>`
+     +tog(id,'scales','Also find it bigger / smaller (other zoom)'))
+    :sec('🎯 Find this word / button',`<div class="f">${inp(id,'keyword','Accept | OK | Yes')}</div>`+chips(id,'fmode',[['contains','Contains'],['equals','Equals'],['regex','Regex']])
+     +F('✖ But not',inp(id,'not_kw','Leave site | Cancel'))+`<div class="hint">Skips a match whose text has any of these words - like <b>-word</b> in Google.</div>`))
+    +sec('🔍 Where',tog(id,'whole','Search the whole screen')+(E.whole?'':boxUI(id))+(pic?'':methodUI(id)))
     +sec('🖱 Click',F('🎲 Click chance',num(id,'chance')+'%')+F('If more than one',chips(id,'which',[['first','First'],['last','Last'],['number','Number'],['nearest','Nearest to spot'],['next to word','Next to word'],['random','Random (new each time)']]))+w
-      +F('Click',chips(id,'button',['Left','Right','Double']))+F('Offset X / Y',num(id,'dx')+num(id,'dy')))+branchUI(id)},
+      +F('Click',chips(id,'button',[['Left','Left'],['Right','Right'],['Double','Double'],['None','No click (just check)']]))+F('Offset X / Y',num(id,'dx')+num(id,'dy'))
+      +`<div class="hint">Offset moves the click from the middle of what was found - e.g. X 40 clicks 40 px to the right of it.</div>`)+branchUI(id)},
  count:id=>{const E=EDS[id].E,M=META;let u='';
    if(E.use=='step')u=F('Run step',num(id,'use_step'));if(E.use=='seq')u=F('Sequence',selF(id,'use_seq',M.seqs));
    return sec('🔢 Get the number by',chips(id,'by',[['count','Counting a word'],['read','Reading the number']])

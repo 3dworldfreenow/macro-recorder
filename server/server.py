@@ -2095,6 +2095,7 @@ function desc(st){const t=st.type,br=()=>' → ✔ '+actT(st,true)+' / ✖ '+act
  else if(t=='wait')return '⏱ Wait '+fmt(st.amin||0)+(+st.amax!=+st.amin?'–'+fmt(st.amax):'')+' s';
  else if(t=='read')return `🔍 Read ${st.mmode||'contains'} `+(st.mmode=='number'?(st.op||'=')+' '+fmt(st.num||0):'“'+(st.pattern||'')+'”')+br()+(st.save_as?' · 📥 '+st.save_as:'');
  else if(t=='find'){const ch=+(st.chance==null?100:st.chance);let w=st.which||'first';if(w=='number')w='#'+(st.n||1);if(w=='next to word')w='next to “'+(st.near||'')+'”';
+   if(st.look=='picture')return '🎯 Find & click'+(ch<100?' (🎲 '+fmt(ch)+'%)':'')+`: 🖼 picture ${st.img_w||'?'}×${st.img_h||'?'} ≥ ${fmt(st.conf||85)}%`+(st.scales?' (any size)':'')+` · ${w}`+br();
    return '🎯 Find & click'+(ch<100?' (🎲 '+fmt(ch)+'%)':'')+`: ${st.fmode||'contains'} “${st.keyword||''}”`+(st.not_kw?` but not “${st.not_kw}”`:'')+` · ${w}`+br()}
  else if(t=='count'){const nm=st.save_as||'count';return `🔢 ${nm} = `+(st.by=='read'?'read number':'count “'+(st.keyword||'')+'”')+
    ({step:` · run step ${st.use_step||1} × ${st.use_n||nm}`,seq:` · run “${st.use_seq||'?'}” × ${st.use_n||nm}`}[st.use]||'')+
@@ -2196,11 +2197,14 @@ function form(path){const st=stepAt(path),t=st.type;let h='';
    st.mmode=='number'?fS(path,'op','The number is',['>','<','=','≥','≤'],'>')+fN(path,'num','Number'):fT(path,'pattern','Word or phrase (a | b | c = any)','',1),
    st.mmode!='number'&&st.mmode!='regex'?fC(path,'allw','All of the words (not any)'):'',fT(path,'save_as','Save the number as','n'),fN(path,'timeout','Keep trying (sec)',70))
    +row(fN(path,'x','Box X'),fN(path,'y','Y'),fN(path,'aw','Width'),fN(path,'ah','Height'),fS(path,'method','Read with',[['auto','Auto'],['uia','Text (UIA)'],['ocr','OCR']],'auto')))+branch(path)}
- if(t=='find'){h+=sec('🎯 Find this word / button',row(fT(path,'keyword','Word(s) - a | b | c = any of them','Accept | OK | Yes',1),fS(path,'fmode','Match',[['contains','Contains'],['equals','Equals'],['regex','Regex']],'contains'))
-   +row(fT(path,'not_kw','✖ But not - skip a match that has these words','Leave site | Cancel',1))
-   +row(fN(path,'chance','🎲 Click chance %',70),fS(path,'which','If more than one',[['first','First'],['last','Last'],['number','Number'],['nearest','Nearest to spot'],['next to word','Next to word'],['random','Random (new each time)']],'first'),
-    st.which=='number'?fN(path,'n','Which number',60):'',st.which=='next to word'?fT(path,'near','Next to the word'):'',fS(path,'button','Click',['Left','Right','Double'],'Left'),fN(path,'dx','Move X',60),fN(path,'dy','Move Y',60),fN(path,'timeout','Keep trying (sec)',70))
-   +row(fC(path,'whole','Search the whole screen'),st.whole?'':fN(path,'x','Box X')+fN(path,'y','Y')+fN(path,'aw','Width')+fN(path,'ah','Height'),fS(path,'method','Read with',[['auto','Auto'],['uia','Text (UIA)'],['ocr','OCR']],'auto')))+branch(path)}
+ if(t=='find'){const pic=st.look=='picture';h+=sec('🎯 Look for',row(fS(path,'look','Look for',[['','🔤 Words'],['picture','🖼 Picture']],'')))
+   +(pic?sec('🖼 The picture to find',row(st.img?`<img src="data:image/png;base64,${st.img}" style="max-width:240px;max-height:150px;border:2px solid #e2e8f0;border-radius:8px;background:#fff;image-rendering:pixelated"> <span class=muted>${st.img_w||'?'}×${st.img_h||'?'} px</span>`:'<span class=muted>No picture yet - cut it in the app on the PC (✂ Cut it from the screen).</span>',
+      fN(path,'conf','Match at least %',70),fC(path,'scales','Also find it bigger / smaller')))
+   :sec('🎯 Find this word / button',row(fT(path,'keyword','Word(s) - a | b | c = any of them','Accept | OK | Yes',1),fS(path,'fmode','Match',[['contains','Contains'],['equals','Equals'],['regex','Regex']],'contains'))
+   +row(fT(path,'not_kw','✖ But not - skip a match that has these words','Leave site | Cancel',1))))
+   +sec('🖱 Click',row(fN(path,'chance','🎲 Click chance %',70),fS(path,'which','If more than one',[['first','First'],['last','Last'],['number','Number'],['nearest','Nearest to spot'],['next to word','Next to word'],['random','Random (new each time)']],'first'),
+    st.which=='number'?fN(path,'n','Which number',60):'',st.which=='next to word'?fT(path,'near','Next to the word'):'',fS(path,'button','Click',[['Left','Left'],['Right','Right'],['Double','Double'],['None','No click (just check)']],'Left'),fN(path,'dx','Move X',60),fN(path,'dy','Move Y',60),fN(path,'timeout','Keep trying (sec)',70))
+   +row(fC(path,'whole','Search the whole screen'),st.whole?'':fN(path,'x','Box X')+fN(path,'y','Y')+fN(path,'aw','Width')+fN(path,'ah','Height'),pic?'':fS(path,'method','Read with',[['auto','Auto'],['uia','Text (UIA)'],['ocr','OCR']],'auto')))+branch(path)}
  if(t=='count'){h+=sec('🔢 Count',row(fS(path,'by','Get the number by',[['count','Counting a word'],['read','Reading the number']],'count'),
    st.by!='read'?fT(path,'keyword','Word to count (a | b = both)','',1)+fS(path,'fmode','Match',[['contains','Contains'],['equals','Equals'],['regex','Regex']],'contains'):'',fT(path,'save_as','Save it as','count'))
    +row(fS(path,'use','Use it',[['save','Just save it'],['step','Run a step N times'],['seq','Run a sequence N times']],'save'),st.use=='step'?fN(path,'use_step','Step',60):'',st.use=='seq'?fS(path,'use_seq','Sequence',seqNames()):'',
@@ -2233,7 +2237,8 @@ function rawV(path,ta){let o;try{o=JSON.parse(ta.value)}catch(e){alert('Not vali
 function problems(){const out=[];if(!isProject(P))return out;
  P.seqs.forEach((q,si)=>{const walk=(L,pre)=>L.forEach((st,i)=>{const n=pre+(i+1),t=st.type,w=s=>out.push(`“${q.name}” step ${n}: ${s}`);
   if(!TYPES.some(x=>x[0]==t))w('unknown type “'+t+'”');
-  if(t=='find'&&!String(st.keyword||'').trim())w('type the word to find');
+  if(t=='find'&&st.look!='picture'&&!String(st.keyword||'').trim())w('type the word to find');
+  if(t=='find'&&st.look=='picture'&&!st.img)w('cut the picture on the PC first');
   if(t=='count'&&st.by!='read'&&!String(st.keyword||'').trim())w('type the word to count');
   if(['count','ai'].includes(t)&&!/^[A-Za-z_]\w*$/.test(st.save_as||''))w('“save as” must be one word, like count');
   if((t=='set'||(t=='if'&&st.op!='🎲 chance %'))&&!/^[A-Za-z_]\w*$/.test(st.var||''))w('the variable must be one word, like user');
