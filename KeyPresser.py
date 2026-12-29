@@ -5824,7 +5824,11 @@ class StepDialog(Dialog):
         """▶ Run the chosen sub-step once (this window hides meanwhile)."""
         i = self.g_sel()
         app = getattr(App, "inst", None)
-        if i is None or app is None:
+        if i is None:
+            messagebox.showinfo("KeyPresser", "Click a sub-step first, then "
+                                "▶ Test.", parent=self)
+            return
+        if app is None:
             return
         if app.running():
             messagebox.showinfo("KeyPresser", "Stop KeyPresser first.",
@@ -9473,9 +9477,18 @@ class App:
 
     def test_step(self):
         i = self._sel(self.stree)
-        if i is None or self.running():
+        if self.running():
+            self.status.set("■ KeyPresser is running - press STOP first, "
+                            "then ▶ Test")
+            self.root.bell()
+            return
+        if i is None or not (0 <= i < len(self.steps)):
+            self.status.set("👆 Click a step in the list first, then ▶ Test")
+            self.root.bell()
             return
         st = dict(self.steps[i])
+        self.status.set(f"▶ Testing step {i + 1} in 1 s…")
+        self.log(f"test step {i + 1} {st.get('type')}")
         if st.get("type") != "wait":
             st["amin"] = st["amax"] = 0
         self._launch(lambda: self.work_sequence(

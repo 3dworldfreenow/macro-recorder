@@ -115,6 +115,38 @@ api("/api/cmd", {"cmd": "stop"})
 time.sleep(2)
 check(not api("/api/state")["running"], "stop")
 
+print("▶ Test buttons")
+r = api("/api/cmd", {"cmd": "save_step", "i": -1, "after": -1,
+                     "step": {"type": "set", "var": "tb", "op_set": "=", "value": "7"}})
+ti = r.get("i")
+check(r["ok"], f"a Set step to test is added as step {ti + 1 if ti is not None else '?'}")
+api("/api/cmd", {"cmd": "test_step", "i": ti})
+ok_ = False
+for _ in range(40):
+    time.sleep(0.25)
+    if "set tb=7" in open(LOG, encoding="utf-8").read():
+        ok_ = True
+        break
+check(ok_, "▶ on a step in the list runs it (set tb=7 in the log)")
+time.sleep(1.5)
+check(not api("/api/state")["running"], "…and stops after that one step")
+r = api("/api/cmd", {"cmd": "test_step_data", "step": {"type": "group", "times": 2, "steps": [
+    {"type": "set", "var": "tg", "op_set": "+", "value": "3"}]}})
+check(r["ok"], f"▶ Test in the editor ({r.get('msg')})")
+ok_ = False
+for _ in range(40):
+    time.sleep(0.25)
+    if "set tg=6" in open(LOG, encoding="utf-8").read():
+        ok_ = True
+        break
+check(ok_, "a group tested from the editor runs its sub-steps (tg=6)")
+time.sleep(1.5)
+r = api("/api/cmd", {"cmd": "test_step_data", "step": {"type": "set", "var": "ts", "op_set": "=", "value": "1"}})
+check(r["ok"], "▶ on a sub-step row runs it")
+time.sleep(2.5)
+check("set ts=1" in open(LOG, encoding="utf-8").read(), "the sub-step ran (ts=1)")
+api("/api/cmd", {"cmd": "delete_step", "i": ti})
+
 print("stage 2: the new step editor")
 n0 = len(api("/api/state")["steps"])
 good = {"type": "find", "keyword": "Accept | OK", "fmode": "equals", "whole": True,
