@@ -3151,7 +3151,7 @@ class Dialog(tk.Toplevel):
         self.parent = parent
         self.title(title)
         self.configure(bg=self.BG)
-        self.attributes("-topmost", True)
+        self.attributes("-topmost", True)    # step windows: short, keep in view
         self.result = None
         self.foot = tk.Frame(self, bg=self.BG, padx=16, pady=12)
         self.foot.pack(side="bottom", fill="x")    # OK/Cancel always visible
@@ -7272,6 +7272,7 @@ class App:
                 "web_geom": getattr(self, "web_geom", ""),
                 "ui_set": getattr(self, "ui_set", False),
                 "bg_close": getattr(self, "bg_close", False),
+                "on_top": getattr(self, "on_top", False),
                 "web_zoom": getattr(self, "web_zoom", 0.9),
                 "gemini_key": key_save(GEMINI["key"]),
                 "remote": {"url": REMOTE["url"],
@@ -8098,8 +8099,8 @@ class App:
         self.root.lift()
         try:
             self.root.attributes("-topmost", True)
-            self.root.after(300, lambda: self.root.attributes("-topmost",
-                                                              False))
+            self.root.after(300, lambda: self.root.attributes(
+                "-topmost", getattr(self, "on_top", False)))
             self.root.focus_force()
         except Exception:
             pass
@@ -8137,6 +8138,28 @@ class App:
         if t - getattr(self, "_as_t", 0) > 3:
             self._as_v, self._as_t = autostart_on(), t
         return self._as_v
+
+    def _pin_look(self):
+        b = getattr(self, "pin_btn", None)
+        if b is None:
+            return
+        on = getattr(self, "on_top", False)
+        try:
+            b.config(bg="#f59e0b" if on else "#4338ca",
+                     activebackground="#fbbf24" if on else "#6366f1")
+        except Exception:
+            pass
+
+    def toggle_on_top(self, on=None):
+        self.on_top = (not getattr(self, "on_top", False)) if on is None \
+            else bool(on)
+        try:
+            self.root.attributes("-topmost", self.on_top)
+        except Exception:
+            pass
+        self._pin_look()
+        self._save_settings()
+        return self.on_top
 
     def startup_dialog(self):
         d = tk.Toplevel(self.root)
@@ -8564,7 +8587,9 @@ class App:
         r = self.root
         r.title("KeyPresser")
         r.configure(bg=self.BG)
-        r.attributes("-topmost", True)
+        self.on_top = bool(getattr(self, "on_top",
+                                   s.get("on_top", False)))  # 📌 off = normal
+        r.attributes("-topmost", self.on_top)
         r.minsize(sz(480), sz(420))
 
         bot = tk.Frame(r, bg=self.BG, padx=10, pady=8)
@@ -8581,6 +8606,11 @@ class App:
                                    abg="#6366f1", size=12, padx=12, pady=7)
         self.proj_btn.pack(side="left")
         keyboard_button(topbar).pack(side="right")
+        self.pin_btn = big_button(topbar, "📌", self.toggle_on_top,
+                                  bg="#4338ca", abg="#6366f1", size=11,
+                                  padx=9, pady=6)
+        self.pin_btn.pack(side="right", padx=(0, 6))
+        self._pin_look()
         big_button(topbar, "🚀", self.startup_dialog, bg="#0f766e",
                    abg="#14b8a6", size=11, padx=9, pady=6
                    ).pack(side="right", padx=(0, 6))
