@@ -22,7 +22,9 @@ case "$cmd" in
   build)
     [ -f "$APP/Dockerfile" ] || die "no $APP/Dockerfile - update the server first"
     docker build --pull -t "$IMG" "$APP" 2>&1 | tail -n 25
-    exit "${PIPESTATUS[0]}" ;;
+    rc=${PIPESTATUS[0]}
+    docker builder prune -af >/dev/null 2>&1; docker image prune -f >/dev/null 2>&1
+    exit "$rc" ;;
   start)
     need_name
     [ -f "$D/kp.env" ] || die "no $D/kp.env"
@@ -66,6 +68,7 @@ case "$cmd" in
   remove)  # stop it and delete its Chrome profiles and settings
     need_name; docker rm -f "$C" >/dev/null 2>&1; rm -rf -- "$D"; echo "removed $C" ;;
   info)
+    df -P -BM / | awk 'NR==2{gsub("M","",$4); print "disk_free="$4}'
     free -m | awk '/Mem:/{print "mem_total="$2" mem_free="$7} /Swap:/{print "swap="$2}'
     docker image inspect -f 'image={{.Created}}' "$IMG" 2>/dev/null || echo "image=none"
     docker ps --filter name=kp-spc- --format 'running={{.Names}}' ;;

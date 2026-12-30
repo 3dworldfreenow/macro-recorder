@@ -11,6 +11,14 @@ SVC_USER=keypresser
 id "$SVC_USER" >/dev/null 2>&1 || { echo "no user $SVC_USER"; exit 1; }
 say() { echo; echo "=== $*"; }
 
+# Chrome box needs room: stop if the disk is almost full
+FREE_GB=$(df -P -BG / | awk 'NR==2{gsub("G","",$4); print $4}')
+if [ "${FREE_GB:-0}" -lt 6 ]; then
+  echo "✖ Only ${FREE_GB} GB free on the disk - need at least 6 GB. Free some space first:"
+  echo "   docker builder prune -af ; docker image prune -f ; df -h /"
+  exit 1
+fi
+
 say "1/5 Docker"
 if ! command -v docker >/dev/null; then
   if [ -f /etc/centos-release ] && grep -q ' 7\.' /etc/centos-release; then
@@ -33,9 +41,9 @@ fi
 systemctl enable --now docker
 docker version --format 'Docker {{.Server.Version}}'
 
-say "2/5 Swap (4 GB, so Chrome can't run the server out of memory)"
+say "2/5 Swap (2 GB, so Chrome can't run the server out of memory)"
 if [ "$(swapon --show=NAME --noheadings | wc -l)" = 0 ] && [ ! -f /swapfile ]; then
-  fallocate -l 4G /swapfile 2>/dev/null || dd if=/dev/zero of=/swapfile bs=1M count=4096
+  fallocate -l 2G /swapfile 2>/dev/null || dd if=/dev/zero of=/swapfile bs=1M count=2048
   chmod 600 /swapfile && mkswap /swapfile && swapon /swapfile
   grep -q '^/swapfile' /etc/fstab || echo '/swapfile none swap sw 0 0' >> /etc/fstab
   sysctl -q vm.swappiness=10

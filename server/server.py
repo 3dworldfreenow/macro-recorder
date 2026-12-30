@@ -3076,7 +3076,7 @@ async function load(){D=await (await fetch('/ui/serverpc')).json();
  ${!D.here_ok?`<p class=bad>The server is not in /opt/keypresser - the helper expects that folder.</p>`:''}
  <div class=row2><b>Files:</b> ${fl?'<span class=ok>✔ here</span>':'<span class=old>missing</span>'} <button onclick="post('files').then(r=>{alert(r.msg);load()})">⬇ Get files</button>
  ${D.ready?`<button onclick="post('build').then(r=>{alert(r.msg);load()})">🔨 Rebuild browser box</button> <span class=muted>(new Chrome version - takes a few minutes)</span>`:''}</div>
- ${D.ready?`<div class=row2 class=muted>${(inf.mem_total||[''])[0]?`Memory: <b>${esc(inf.mem_free)}</b> MB free of ${esc(inf.mem_total)} MB · swap ${esc(inf.swap)} MB · `:''}box built: ${esc((inf.image||['?'])[0]).slice(0,19)}</div>`:
+ ${D.ready?`<div class=row2 class=muted>${(inf.disk_free||[''])[0]?`Disk: <b class=${+inf.disk_free<5000?'bad':''}>${(inf.disk_free/1024).toFixed(1)}</b> GB free · `:''}${(inf.mem_total||[''])[0]?`Memory: <b>${esc(inf.mem_free)}</b> MB free of ${esc(inf.mem_total)} MB · swap ${esc(inf.swap)} MB · `:''}box built: ${esc((inf.image||['?'])[0]).slice(0,19)}</div>`:
  `<p style="margin:6px 0">Log in to the server with SSH as root and run once:</p><p><code>${esc(D.setup)}</code></p>
  <p class=muted style="margin:0">It installs Docker, adds 4 GB swap and builds the browser box (5-10 min). ${D.why?'<br>Now: '+esc(D.why):''}</p>`}`;
  $('list').innerHTML=D.pcs.map(p=>{const run=/^running/.test(p.status);
