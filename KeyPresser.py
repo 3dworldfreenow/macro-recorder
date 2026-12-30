@@ -726,13 +726,70 @@ def _download(url, path, timeout=60, progress=None):
                 progress(got / total)
 
 
+def _from_server():
+    return bool(REMOTE.get("on") and REMOTE.get("url") and
+                REMOTE.get("token") and not os.environ.get("KP_UPDATE_URL"))
+
+
 def update_info():
-    """{'build': N, ...} of the newest KeyPresser on GitHub."""
+    """{'build': N, ...} of the newest KeyPresser: from your ⬆ server when
+    connected (it hands out what you chose there), else from GitHub."""
     import urllib.request
+    if _from_server():
+        try:
+            d = _rhttp("GET", "/api/update/info?kind=pc", timeout=20)
+            if int(d.get("build", 0)) > 0:
+                d["src"] = "server"
+                return d
+        except Exception:
+            pass                               # an older server: GitHub
     req = urllib.request.Request(UPDATE_BASE + "/version.json",
                                  headers={"User-Agent": "KeyPresser"})
     with urllib.request.urlopen(req, timeout=20) as r:
-        return json.loads(r.read().decode("utf-8"))
+        d = json.loads(r.read().decode("utf-8"))
+    d["src"] = "github"
+    return d
+
+
+def _get_update_file(name, dest, progress=None):
+    """Download KeyPresser.zip / .exe - from the server (signed, checked
+    with its sha256) or, if that is not possible, from GitHub."""
+    import hashlib
+    import urllib.request
+    if _from_server():
+        try:
+            info = _rhttp("GET", "/api/update/info?kind=pc", timeout=20)
+            f_ = (info.get("files") or {}).get(name)
+            if f_:
+                path = f"/api/update/file?kind=pc&name={name}"
+                req = urllib.request.Request(
+                    REMOTE["url"].rstrip("/") + path,
+                    headers=remote_auth("GET", path, None))
+                h = hashlib.sha256()
+                with urllib.request.urlopen(req, timeout=300) as r, \
+                        open(dest, "wb") as out:
+                    total = int(r.headers.get("Content-Length") or 0)
+                    got = 0
+                    while True:
+                        b = r.read(256 * 1024)
+                        if not b:
+                            break
+                        out.write(b)
+                        h.update(b)
+                        got += len(b)
+                        if progress and total:
+                            progress(got / total)
+                if h.hexdigest() != f_.get("sha256"):
+                    raise RuntimeError("the download from the server is "
+                                       "broken (checksum)")
+                return "server"
+        except RuntimeError as e:
+            if "checksum" in str(e):
+                raise
+        except Exception:
+            pass
+    _download(UPDATE_BASE + "/" + name, dest, 300, progress)
+    return "github"
 
 
 def install_update(progress=None):
@@ -753,7 +810,7 @@ def install_update(progress=None):
     bat = os.path.join(work, "update.bat")
     if folder:
         z = os.path.join(work, "KeyPresser.zip")
-        _download(UPDATE_BASE + "/KeyPresser.zip", z, 300, progress)
+        _get_update_file("KeyPresser.zip", z, progress)
         with zipfile.ZipFile(z) as zf:
             zf.extractall(os.path.join(work, "new"))
         src = os.path.join(work, "new", "KeyPresser")
@@ -763,7 +820,7 @@ def install_update(progress=None):
                 f'/NJS /NP /XF keypresser_settings.json /XD projects >nul')
     else:
         new = os.path.join(work, "KeyPresser.exe")
-        _download(UPDATE_BASE + "/KeyPresser.exe", new, 300, progress)
+        _get_update_file("KeyPresser.exe", new, progress)
         copy = (f'for /l %%i in (1,1,30) do (move /Y "{new}" "{exe}" >nul '
                 f'2>&1 && goto moved || ping -n 2 127.0.0.1 >nul)\n:moved')
     pid = os.getpid()

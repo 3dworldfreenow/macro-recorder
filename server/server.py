@@ -11,6 +11,7 @@ Data is kept in the folder  data/  next to this file (JSON files).
 """
 import argparse
 import hmac
+import shutil
 import json
 import urllib.parse
 import re
@@ -21,7 +22,7 @@ import time
 from functools import wraps
 
 from flask import (Flask, Response, abort, jsonify, redirect, render_template_string,
-                   request, session, url_for)
+                   request, send_file, session, url_for)
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 DATA = os.environ.get("KP_DATA", os.path.join(HERE, "data"))
@@ -622,11 +623,374 @@ def files_page(name):
 _SRV_INFO = {"t": 0, "info": None, "err": ""}
 
 
-def _get_url(url, timeout=30):
+# ------------------------------------------------------------ ⬆ update hub
+# The server keeps the newest PC app and phone app and hands them only to
+# its own signed PCs / phones. It reads them from GitHub - with a token
+# (⬆ Updates page) when the repos are private.
+GH_TOKEN_FILE = os.path.join(DATA, "github_token")
+UPD_DIR = os.path.join(DATA, "updates")
+UPD_SRC = {
+    "pc": {"repo": "3dworldfreenow/macro-recorder", "tag": "keypresser",
+           "files": ["KeyPresser.zip", "KeyPresser.exe"],
+           "name": "💻 PC app"},
+    "phone": {"repo": "3dworldfreenow/syn_key_app", "tag": "latest",
+              "files": ["KeyPresser.apk"], "name": "📱 Phone app"},
+}
+UPD = {"busy": {}, "err": {}, "gh": {}, "t": {}, "prog": {}}
+
+
+def gh_token():
+    t = os.environ.get("KP_GITHUB_TOKEN", "").strip()
+    if t:
+        return t
+    try:
+        with open(GH_TOKEN_FILE) as f:
+            return f.read().strip()
+    except OSError:
+        return ""
+
+
+def _gh_req(url, accept="application/vnd.github+json"):
     import urllib.request
+    req = urllib.request.Request(url, headers={"User-Agent": "KeyPresser",
+                                               "Accept": accept})
+    tok = gh_token()
+    if tok:      # not sent on to the download host GitHub redirects to
+        req.add_unredirected_header("Authorization", "Bearer " + tok)
+    return req
+
+
+def gh_assets(repo, tag):
+    """{file name: asset id} of a GitHub release (token if set)."""
+    import urllib.request
+    import urllib.error
+    try:
+        with urllib.request.urlopen(_gh_req(
+                f"https://api.github.com/repos/{repo}/releases/tags/{tag}"),
+                timeout=30) as r:
+            d = json.loads(r.read().decode("utf-8"))
+    except urllib.error.HTTPError as e:
+        if e.code in (401, 403, 404):
+            raise RuntimeError(
+                f"GitHub says {e.code} for {repo} - "
+                + ("check the token on the ⬆ Updates page" if gh_token()
+                   else "if the repo is private, add a token on the "
+                        "⬆ Updates page"))
+        raise
+    return {a["name"]: a["id"] for a in d.get("assets", [])}
+
+
+def gh_download(repo, aid, path=None, timeout=600, progress=None):
+    """Download a release file (to path, or return the bytes)."""
+    import urllib.request
+    with urllib.request.urlopen(_gh_req(
+            f"https://api.github.com/repos/{repo}/releases/assets/{aid}",
+            "application/octet-stream"), timeout=timeout) as r:
+        if path is None:
+            return r.read()
+        total = int(r.headers.get("Content-Length") or 0)
+        got = 0
+        with open(path, "wb") as f:
+            while True:
+                b = r.read(256 * 1024)
+                if not b:
+                    break
+                f.write(b)
+                got += len(b)
+                if progress and total:
+                    progress(got / total)
+    return path
+
+
+def _get_url(url, timeout=30):
+    """A file from a GitHub release - through the API with the token when
+    one is set (private repos), else straight."""
+    import urllib.request
+    m = re.match(r"^https://github\.com/([^/]+/[^/]+)/releases/download/"
+                 r"([^/]+)/(.+)$", url)
+    if m and gh_token() and not os.environ.get("KP_UPDATE_URL"):
+        a = gh_assets(m.group(1), m.group(2))
+        if m.group(3) not in a:
+            raise RuntimeError(f"{m.group(3)} is not on GitHub yet")
+        return gh_download(m.group(1), a[m.group(3)], timeout=timeout)
     req = urllib.request.Request(url, headers={"User-Agent": "KeyPresser"})
     with urllib.request.urlopen(req, timeout=timeout) as r:
         return r.read()
+
+
+def _upd_state():
+    try:
+        with open(os.path.join(UPD_DIR, "state.json")) as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return {}
+
+
+def _upd_save(st):
+    os.makedirs(UPD_DIR, exist_ok=True)
+    tmp = os.path.join(UPD_DIR, "state.json.tmp")
+    with open(tmp, "w") as f:
+        json.dump(st, f, indent=1)
+    os.replace(tmp, os.path.join(UPD_DIR, "state.json"))
+
+
+def upd_builds(kind):
+    """Stored builds, newest first: [{build, version, files{name:{size,
+    sha256}}, got}]"""
+    out = []
+    base = os.path.join(UPD_DIR, kind)
+    for d in os.listdir(base) if os.path.isdir(base) else []:
+        try:
+            with open(os.path.join(base, d, "meta.json")) as f:
+                out.append(json.load(f))
+        except (OSError, ValueError):
+            pass
+    return sorted(out, key=lambda m: -int(m.get("build", 0)))
+
+
+def upd_current(kind):
+    """The build the server hands out (meta), or None."""
+    st = _upd_state().get(kind, {})
+    bs = upd_builds(kind)
+    want = st.get("current")
+    for m in bs:
+        if want is None or m["build"] == want:
+            return m
+    return bs[0] if bs else None
+
+
+def upd_fetch(kind):
+    """⬇ Get the newest build of 'pc' / 'phone' from GitHub."""
+    import hashlib
+    src = UPD_SRC[kind]
+    try:
+        a = gh_assets(src["repo"], src["tag"])
+        if "version.json" not in a:
+            raise RuntimeError("no version.json on GitHub yet")
+        info = json.loads(gh_download(src["repo"], a["version.json"],
+                                      timeout=60).decode("utf-8"))
+        b = int(info.get("build", 0))
+        if b <= 0:
+            raise RuntimeError("version.json has no build number")
+        UPD["gh"][kind] = info
+        have = {m["build"] for m in upd_builds(kind)}
+        if b not in have:
+            folder = os.path.join(UPD_DIR, kind, str(b))
+            part = folder + ".part"
+            shutil.rmtree(part, ignore_errors=True)
+            os.makedirs(part)
+            files = {}
+            names = [n for n in src["files"] if n in a]
+            if not names:
+                raise RuntimeError("the app file is not on GitHub yet")
+            for k, n in enumerate(names):
+                fp = os.path.join(part, n)
+                gh_download(src["repo"], a[n], fp, progress=lambda f, k=k:
+                            UPD["prog"].__setitem__(
+                                kind, (k + f) / len(names)))
+                h = hashlib.sha256()
+                with open(fp, "rb") as f:
+                    for ch in iter(lambda: f.read(1 << 20), b""):
+                        h.update(ch)
+                files[n] = {"size": os.path.getsize(fp),
+                            "sha256": h.hexdigest()}
+            meta = {"build": b, "version": info.get("version", f"{b}"),
+                    "files": files, "got": time.time(),
+                    "notes": info.get("notes", "")}
+            with open(os.path.join(part, "meta.json"), "w") as f:
+                json.dump(meta, f)
+            shutil.rmtree(folder, ignore_errors=True)
+            os.replace(part, folder)
+        st = _upd_state()
+        k_ = st.setdefault(kind, {"auto": True})
+        if k_.get("auto", True):
+            k_["current"] = b
+        _upd_save(st)
+        # keep the one in use, the newest and the one before - no more
+        keep = {upd_current(kind)["build"]} | {m["build"] for m in
+                                                upd_builds(kind)[:2]}
+        for m in upd_builds(kind):
+            if m["build"] not in keep:
+                shutil.rmtree(os.path.join(UPD_DIR, kind, str(m["build"])),
+                              ignore_errors=True)
+        UPD["err"][kind] = ""
+    except Exception as e:
+        UPD["err"][kind] = str(e)
+    finally:
+        UPD["busy"][kind] = False
+        UPD["prog"].pop(kind, None)
+        UPD["t"][kind] = time.time()
+
+
+def upd_fetch_bg(kind):
+    if UPD["busy"].get(kind):
+        return False
+    UPD["busy"][kind] = True
+    threading.Thread(target=upd_fetch, args=(kind,), daemon=True).start()
+    return True
+
+
+def _upd_loop():
+    time.sleep(60)
+    while True:
+        for k in UPD_SRC:
+            if _upd_state().get(k, {}).get("auto", True):
+                upd_fetch_bg(k)
+            time.sleep(5)
+        time.sleep(6 * 3600)
+
+
+if not os.environ.get("KP_NO_UPDATE_LOOP"):
+    threading.Thread(target=_upd_loop, daemon=True).start()
+
+
+def _kind_of(name):
+    with LOCK:
+        return "phone" if (pc_state(name).get("status") or {}).get(
+            "android") else "pc"
+
+
+@app.get("/api/update/info")
+@pc_auth
+def api_update_info(name):
+    """The app version this server hands out to this PC / phone."""
+    kind = request.args.get("kind") or _kind_of(name)
+    m = upd_current(kind) if kind in UPD_SRC else None
+    if not m:
+        return jsonify(build=0)
+    return jsonify(build=m["build"], version=m["version"],
+                   files=m["files"], notes=m.get("notes", ""))
+
+
+@app.get("/api/update/file")
+@pc_auth
+def api_update_file(name):
+    """The app file itself - only to this server's own signed apps."""
+    kind = request.args.get("kind") or _kind_of(name)
+    fn = request.args.get("name", "")
+    m = upd_current(kind) if kind in UPD_SRC else None
+    if not m or fn not in m["files"]:
+        return jsonify(error="not on this server"), 404
+    with LOCK:
+        add_log(pc_state(name), f"⬆ downloads {fn} build {m['build']}")
+    return send_file(os.path.join(UPD_DIR, kind, str(m["build"]), fn),
+                     as_attachment=True, download_name=fn, conditional=True)
+
+
+def _app_builds():
+    """{pc name: (kind, build)} of what each PC / phone runs now."""
+    out = {}
+    with LOCK:
+        for n, st in STATE.items():
+            s_ = st.get("status") or {}
+            v = str(s_.get("version", ""))
+            mm = re.search(r"(\d+)\s*$", v)
+            out[n] = ("phone" if s_.get("android") else "pc",
+                      int(mm.group(1)) if mm else 0, v,
+                      time.time() - st.get("last_seen", 0) < ONLINE_SECS)
+    return out
+
+
+@app.get("/ui/updates")
+@login_required
+def ui_updates():
+    st = _upd_state()
+    out = {"token": bool(gh_token()),
+           "token_env": bool(os.environ.get("KP_GITHUB_TOKEN")),
+           "kinds": {}}
+    apps = _app_builds()
+    for k, src in UPD_SRC.items():
+        cur = upd_current(k)
+        out["kinds"][k] = {
+            "name": src["name"], "repo": src["repo"],
+            "builds": [{"build": m["build"], "version": m["version"],
+                        "size": sum(f["size"] for f in m["files"].values()),
+                        "got": m.get("got")} for m in upd_builds(k)],
+            "current": cur["build"] if cur else None,
+            "auto": st.get(k, {}).get("auto", True),
+            "github": UPD["gh"].get(k), "busy": bool(UPD["busy"].get(k)),
+            "prog": UPD["prog"].get(k), "err": UPD["err"].get(k, ""),
+            "checked": UPD["t"].get(k),
+            "machines": [{"name": n, "build": b, "version": v, "online": on}
+                         for n, (kk, b, v, on) in sorted(apps.items())
+                         if kk == k]}
+    r = jsonify(out)
+    r.headers["Cache-Control"] = "no-store"
+    return r
+
+
+@app.post("/ui/updates/<action>")
+@login_required
+def ui_updates_do(action):
+    d = request.get_json(silent=True) or {}
+    k = d.get("kind")
+    if action == "token":
+        t = str(d.get("token", "")).strip()
+        if t and not re.match(r"^[A-Za-z0-9_\-]{20,255}$", t):
+            return jsonify(ok=False, msg="that does not look like a GitHub "
+                           "token")
+        if t:
+            fd = os.open(GH_TOKEN_FILE, os.O_WRONLY | os.O_CREAT |
+                         os.O_TRUNC, 0o600)
+            with os.fdopen(fd, "w") as f:
+                f.write(t)
+            try:
+                gh_assets(UPD_SRC["pc"]["repo"], UPD_SRC["pc"]["tag"])
+                return jsonify(ok=True, msg="✔ token saved - GitHub answers")
+            except Exception as e:
+                return jsonify(ok=True, msg=f"token saved, but: {e}")
+        try:
+            os.remove(GH_TOKEN_FILE)
+        except OSError:
+            pass
+        return jsonify(ok=True, msg="token removed")
+    if k not in UPD_SRC:
+        return jsonify(ok=False, msg="which app?"), 400
+    if action == "fetch":
+        return jsonify(ok=True, msg="⬇ getting it from GitHub…"
+                       if upd_fetch_bg(k) else "already getting it")
+    if action == "auto":
+        st = _upd_state()
+        st.setdefault(k, {})["auto"] = bool(d.get("on"))
+        _upd_save(st)
+        return jsonify(ok=True)
+    if action == "use":
+        b = int(d.get("build", 0))
+        if b not in {m["build"] for m in upd_builds(k)}:
+            return jsonify(ok=False, msg="that build is not on the server")
+        st = _upd_state()
+        st.setdefault(k, {})["current"] = b
+        st[k]["auto"] = False          # chosen by hand: hold it
+        _upd_save(st)
+        return jsonify(ok=True, msg=f"✔ the server now hands out build {b} "
+                       "(automatic is off)")
+    if action == "push":
+        cur = upd_current(k)
+        if not cur:
+            return jsonify(ok=False, msg="nothing on the server yet")
+        sent = []
+        for n, (kk, b, v, on) in _app_builds().items():
+            if kk == k and on and (b < cur["build"] or d.get("all")) \
+                    and (not d.get("only") or n == d["only"]):
+                with LOCK:
+                    st_ = pc_state(n)
+                    cid = st_["next_id"]
+                    st_["next_id"] += 1
+                    st_["queue"].append({"id": cid, "cmd": "update_app",
+                                         "build": cur["build"]})
+                    add_log(st_, f"→ update_app (build {cur['build']})")
+                    st_["cond"].notify_all()
+                sent.append(n)
+        return jsonify(ok=True, msg=(f"⬆ update sent to {len(sent)}: " +
+                                     ", ".join(sent)) if sent else
+                       "every online one already has it")
+    return jsonify(ok=False, msg="unknown"), 400
+
+
+@app.get("/updates")
+@login_required
+def updates_page():
+    return render_template_string(UPDATES_HTML)
 
 
 @app.get("/ui/server")
@@ -1177,6 +1541,7 @@ content="width=device-width,initial-scale=1"><title>KeyPresser PCs</title>
 <header><b>⌨ KeyPresser</b><span style="flex:1"></span>
 <span id=srv class=muted style="color:#c7d2fe;font-size:12px"></span>
 <a href=/library style="background:#ffffff1f;padding:7px 10px;border-radius:10px">📚 Library</a>
+<a href=/updates style="background:#ffffff1f;padding:7px 10px;border-radius:10px">⬆ Updates</a>
 <button id=srvup style="display:none;background:linear-gradient(135deg,#22c55e,#16a34a);color:#fff" onclick="srvUpdate()">⬆ Update server</button>
 <a href=/logout>Logout</a></header>
 <div class=bar></div><main>
@@ -2378,6 +2743,55 @@ content="width=device-width,initial-scale=1"><title>Link ended</title></head>
 align-items:center;justify-content:center;height:100vh;margin:0;text-align:center">
 <div><div style="font-size:48px">⏱</div><h2>This link has ended</h2>
 <p style="color:#94a3b8">Ask for a new link if you still need to watch.</p></div></body></html>"""
+
+UPDATES_HTML = r"""<!doctype html><html><head><meta name=viewport
+content="width=device-width,initial-scale=1"><title>KeyPresser updates</title>
+<style>""" + BASE_CSS + r"""
+.k{margin:14px 0}.k h2{margin:0 0 6px;font-size:18px}.row2{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin:8px 0}
+table{border-collapse:collapse;width:100%;font-size:14px}td,th{padding:6px 8px;border-bottom:1px solid #e2e8f0;text-align:left}
+.cur{font-weight:700;color:#166534}.old{color:#b45309}.ok{color:#166534}.bad{color:#b91c1c}
+.prog{height:8px;background:#e2e8f0;border-radius:99px;overflow:hidden;width:220px}.prog i{display:block;height:100%;background:#6366f1}
+input[type=password]{padding:8px 10px;border-radius:10px;border:1px solid #cbd5e1;min-width:280px}</style></head><body>
+<header><a href="/" style="color:#fff">⌨ KeyPresser</a><span style="flex:1"></span><b>⬆ Updates</b><span style="flex:1"></span><a href=/logout>Logout</a></header>
+<div class=bar></div><main>
+<div class=card><b>How it works</b><p class=muted style="margin:6px 0 0">The server gets the newest PC app and phone app from GitHub and hands them
+only to its own signed PCs and phones. Press <b>⬆ Update all</b> - or update one first to try it. Keep the old build to go back.</p></div>
+<div id=kinds></div>
+<div class="card k"><h2>🔑 GitHub token <small class=muted id=tokst></small></h2>
+<p class=muted style="margin:0">Only needed when the GitHub repos are <b>private</b>. Make a fine-grained token on GitHub
+(Settings → Developer settings → Fine-grained tokens) with <b>read-only “Contents”</b> for the 2 repos. It is kept on this server only and never shown again.</p>
+<div class=row2><input type=password id=tok placeholder="github_pat_…" autocomplete=off><button onclick="tok()">💾 Save token</button>
+<button onclick="tok(true)">🗑 Remove</button><span id=tokmsg class=muted></span></div></div>
+</main><script>
+const $=i=>document.getElementById(i),esc=s=>String(s==null?'':s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const mb=n=>n?(n/1048576).toFixed(n>10485760?0:1)+' MB':'';
+async function post(a,d){const r=await (await fetch('/ui/updates/'+a,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(d||{})})).json();
+ if(r.msg)alert(r.msg);load();return r}
+async function tok(rm){const t=rm?'':$('tok').value.trim();if(!rm&&!t)return;$('tokmsg').textContent='⏳';
+ const r=await (await fetch('/ui/updates/token',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({token:t})})).json();
+ $('tok').value='';$('tokmsg').textContent=r.msg||'';load()}
+let D=null;
+async function load(){D=await (await fetch('/ui/updates')).json();
+ $('tokst').textContent=D.token?(D.token_env?'· set on the server (KP_GITHUB_TOKEN)':'· ✔ saved'):'· not set (fine while the repos are public)';
+ $('kinds').innerHTML=Object.entries(D.kinds).map(([k,x])=>{const cur=x.current,gh=x.github;
+  const newer=gh&&(!cur||gh.build>cur);
+  return `<div class="card k"><h2>${esc(x.name)} <small class=muted>${esc(x.repo)}</small></h2>
+  <div class=row2><b>Hands out:</b> ${cur?`<span class=cur>build ${cur}</span>`:'<span class=old>nothing yet</span>'}
+   ${gh?`<span class=muted>· GitHub newest: build ${gh.build}</span>`:''}${newer?' <b class=old>· newer one on GitHub</b>':''}
+   <span style="flex:1"></span><label><input type=checkbox ${x.auto?'checked':''} onchange="post('auto',{kind:'${k}',on:this.checked})"> get + use the newest by itself (every 6 h)</label></div>
+  <div class=row2><button onclick="post('fetch',{kind:'${k}'})" ${x.busy?'disabled':''}>⬇ Get newest from GitHub</button>
+   ${x.busy?`<span class=prog><i style="width:${Math.round((x.prog||0)*100)}%"></i></span> <span class=muted>${Math.round((x.prog||0)*100)}%</span>`:''}
+   <button onclick="if(confirm('Send the update to every online ${k=='pc'?'PC':'phone'} that is older?'))post('push',{kind:'${k}'})" ${cur?'':'disabled'}>⬆ Update all</button>
+   ${x.err?`<span class=bad>✖ ${esc(x.err)}</span>`:''}</div>
+  ${x.builds.length?`<table><tr><th>On the server</th><th>Size</th><th>Got</th><th></th></tr>${x.builds.map(b=>`<tr><td class="${b.build==cur?'cur':''}">build ${b.build}${b.build==cur?' ✔ in use':''}</td>
+   <td>${mb(b.size)}</td><td class=muted>${b.got?new Date(b.got*1000).toLocaleString():''}</td>
+   <td>${b.build!=cur?`<button onclick="post('use',{kind:'${k}',build:${b.build}})">${b.build<cur?'↩ Go back to this':'Use this'}</button>`:''}</td></tr>`).join('')}</table>`:''}
+  <h4 style="margin:12px 0 4px">${k=='pc'?'PCs':'Phones'}</h4>${x.machines.length?`<table>${x.machines.map(m=>`<tr><td>${m.online?'🟢':'⚪'} ${esc(m.name)}</td>
+   <td class="${cur&&m.build<cur?'old':'ok'}">${esc(m.version||'?')}${cur&&m.build&&m.build<cur?' · older':''}</td>
+   <td>${m.online&&cur&&m.build<cur?`<button onclick="post('push',{kind:'${k}',only:'${esc(m.name)}'})">⬆ Update this one</button>`:''}</td></tr>`).join('')}</table>`:'<p class=muted>none yet</p>'}</div>`}).join('');
+ if(Object.values(D.kinds).some(x=>x.busy))setTimeout(load,1500)}
+load();setInterval(load,15000);
+</script></body></html>"""
 
 GUEST_HTML = r"""<!doctype html><html><head><meta name=viewport
 content="width=device-width,initial-scale=1"><title>{{name}} - live</title>
