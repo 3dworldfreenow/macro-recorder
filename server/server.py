@@ -1319,7 +1319,7 @@ transform:translate(-50%,-50%)}
    <button onclick="hdFull()">🔍 100%</button><a id=hddl2 style="background:#16a34a;color:#fff;padding:7px 12px;border-radius:10px;text-decoration:none">⬇ Download</a>
    <button id=hdback onclick="hdBack()">▶ Back to live</button></div>
   <div class=muted id=clickinfo></div></div>
- <div class="card pconly"><div class=row><b>📷 Step pictures</b><span class=muted id=spinfo></span><span style="flex:1"></span>
+ <div class=card><div class=row><b>📷 Step pictures</b><span class=muted id=spinfo></span><span style="flex:1"></span>
    <select id=spmode onchange="spSet(this.value)" style="padding:6px;border-radius:8px">
     <option value=off>Off</option><option value=fail>When a step fails</option><option value=every>After every step</option></select>
    <button onclick="spClear()" title="Delete all step pictures">🗑</button></div>
@@ -1364,9 +1364,9 @@ transform:translate(-50%,-50%)}
   <button class=stop onclick="cmd('stop')">⏹ Stop</button>
   <button onclick="cmd('pause')">⏸ Pause</button><button onclick="cmd('resume')">⏯ Resume</button>
   <button onclick="cmd('restart_project')">🔁 Restart project</button>
-  <button class=pconly onclick="cmd('skip_step')">⏭ Skip step</button>
-  <button class=pconly onclick="cmd('next_loop')">🔄 Next loop</button>
-  <button class=pconly onclick="gotoStep()">↩ Go to step…</button>
+  <button onclick="cmd('skip_step')">⏭ Skip step</button>
+  <button onclick="cmd('next_loop')">🔄 Next loop</button>
+  <button onclick="gotoStep()">↩ Go to step…</button>
   <button onclick="runStep()" title="Run one step or a whole group once, as a test">▶ Run a step…</button>
   <button onclick="later()" title="Start the open sequence later - a countdown shows on the PC">⏰ Start later…</button>
   <button onclick="lastRun(NAME)" title="What the last ▶ Run did, read and set">📋 Last run result</button>

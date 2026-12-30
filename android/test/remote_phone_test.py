@@ -191,7 +191,7 @@ try:
             pg.goto(B + "/pc/Phone")
             pg.wait_for_timeout(4000)
             pg.screenshot(path=os.path.join(OUT, "10_server_phone_page.png"))
-            check(pg.is_visible("text=◀ Back") and not pg.is_visible("text=⬆ Update app"),
+            check(pg.is_visible("text=◀ Back") and not pg.is_visible("text=♻ Restart app"),
                   "phone keys shown, PC-only buttons hidden")
             pg.evaluate("lastRun(NAME)")
             pg.wait_for_timeout(1500)
