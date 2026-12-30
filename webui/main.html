@@ -29,7 +29,7 @@ header:after{content:"";position:absolute;left:0;right:0;bottom:-4px;height:4px;
 background:linear-gradient(90deg,#4f46e5,#7c3aed,#db2777,#f97316)}
 header .logo{font-weight:800;font-size:18px;letter-spacing:.2px;margin-right:4px}
 .hbtn{background:#ffffff1f;color:#fff;padding:8px 12px}
-html.android #modeseg,html.android .btn-rec,html.android #updbtn{display:none!important}
+html.android #modeseg,html.android #updbtn{display:none!important}
 .andonly{display:none!important}html.android .andonly{display:inline-flex!important}
 .schedchip{display:flex;align-items:center;gap:10px;background:#1e1b4b;color:#fff;border-radius:14px;padding:8px 12px;font-size:15px}
 .schedchip span{color:#a5b4fc;font-size:12px}.schedchip .mini{background:#b91c1c;color:#fff}
@@ -251,7 +251,7 @@ html.android .step.sel .acts{grid-column:1/-1;justify-content:flex-end}
     <div class="steps" id="steps"></div>
     <div class="toolbar">
       <button class="btn-add" onclick="addStep()">＋ Add step</button>
-      <button class="btn-rec" onclick="cmd('record')">⏺ Record</button>
+      <button class="btn-rec" onclick="ANDROID?recDlg():cmd('record')">⏺ Record</button>
       <span class="grow"></span>
       <button class="ghost" onclick="ANDROID?seqDlg():cmd('seq_list')">Sequences…</button>
       <button class="ghost" onclick="cmd('new_seq')">＋ New sequence</button>
@@ -345,6 +345,12 @@ function updDlg(){const u=S.update||{};
 function seqDlg(){const L=(S.seqs||[]).map((q,i)=>`<div class="row" style="gap:6px;margin:6px 0"><input class="in w" id="sqn${i}" value="${esc(q.name)}">
   <button class="mini" onclick="cmd('seq_rename',{i:${i},name:$('sqn${i}').value})">✔</button><button class="mini" onclick="if(confirm('Delete this sequence and its steps?'))cmd('seq_delete',{i:${i}}).then(()=>{closeDlg();seqDlg()})">🗑</button></div>`).join('');
  dlg('📂 Sequences',L,`<button class="ok" onclick="closeDlg()">Done</button>`)}
+function recDlg(){if(S.running)return toast('Stop KeyPresser first');
+ dlg('⏺ Record on the phone',`<div class="hint" style="color:var(--mute)">Use the phone as normal - every tap, long press and swipe becomes a step. A small bar lets you add ✈ Airplane, ⏱ Wait, ◀ Back, 🏠 Home, 📱 Open app and ⌨ text. Press ⏹ when done; the steps are added to this sequence so you can fix them.</div>
+  <div class="tog on" id="rc_words" onclick="this.classList.toggle('on')"><i></i>🎯 Tap on a word → make a “Find &amp; tap” step (keeps working if the screen moves)</div>
+  <div class="tog on" id="rc_waits" onclick="this.classList.toggle('on')"><i></i>⏱ Keep my pauses (the time between taps)</div>`,
+  `<button class="ok" onclick="recGo()">⏺ Start recording</button>`)}
+function recGo(){const o={words:$('rc_words').classList.contains('on'),waits:$('rc_waits').classList.contains('on'),after:typeof sel=='number'?sel:-1};closeDlg();cmd('record',o)}
 function airDlg(){const v=prompt('✈ Airplane mode on for how many seconds?\nThen it goes off again. If a run is going, it pauses and goes on when the internet is back.','20');
  const n=parseFloat(v);if(!(n>0))return;cmd('airplane',{secs:Math.min(600,n),resume:true})}
 function laterDlg(){if(S.running)return toast('Stop KeyPresser first');
