@@ -2619,6 +2619,54 @@ def choose_target(matches, st, anchors=()):
 
 
 # ---------------------------------------------------------- 🖼 picture
+def keep_awake(on):
+    """☕ No sleep and no screen-off while KeyPresser waits or runs
+    (Windows decides per thread: call it from the main thread)."""
+    try:
+        ES_CONTINUOUS, ES_SYSTEM, ES_DISPLAY = 0x80000000, 0x1, 0x2
+        ctypes.windll.kernel32.SetThreadExecutionState(
+            ES_CONTINUOUS | ((ES_SYSTEM | ES_DISPLAY) if on else 0))
+    except Exception:
+        pass
+
+
+def parse_later(c):
+    """⏰ {"minutes": 90} / {"hours": 1.5} / {"at": "14:30"} -> epoch."""
+    now = time.time()
+    if str(c.get("at", "")).strip():
+        m = re.match(r"^\s*(\d{1,2})[:.](\d{2})\s*(am|pm)?\s*$",
+                     str(c["at"]), re.I)
+        if not m:
+            raise ValueError("write the time like 14:30 or 2:30 pm")
+        h, mi = int(m.group(1)), int(m.group(2))
+        ap = (m.group(3) or "").lower()
+        if ap == "pm" and h < 12:
+            h += 12
+        if ap == "am" and h == 12:
+            h = 0
+        if h > 23 or mi > 59:
+            raise ValueError("that is not a time")
+        lt = time.localtime(now)
+        at = time.mktime((lt.tm_year, lt.tm_mon, lt.tm_mday, h, mi, 0, 0, 0,
+                          -1))
+        if at <= now + 5:
+            at += 86400                           # that time tomorrow
+        return at
+    mins = fnum(c.get("minutes"), 0) + 60 * fnum(c.get("hours"), 0)
+    if mins <= 0:
+        raise ValueError("how many minutes?")
+    if mins > 7 * 24 * 60:
+        raise ValueError("at most 7 days")
+    return now + mins * 60
+
+
+def left_text(sec):
+    sec = max(0, int(sec))
+    h, r = divmod(sec, 3600)
+    m, s_ = divmod(r, 60)
+    return f"{h}:{m:02d}:{s_:02d}" if h else f"{m:02d}:{s_:02d}"
+
+
 def _tpl_from_b64(b64):
     import numpy as np
     import cv2
@@ -7403,6 +7451,12 @@ class App:
         root.after(250, self._web_tick)
         root.after(8000, self._update_tick)
         self.bg_close = bool(s.get("bg_close", False))
+        self.sched = None                     # ⏰ {"at", "awake", "quiet"}
+        sc = s.get("sched") or {}
+        if isinstance(sc, dict) and fnum(sc.get("at"), 0) > time.time() + 5:
+            root.after(1500, lambda: self.start_later(
+                fnum(sc["at"]), sc.get("awake", True), sc.get("quiet")))
+        root.after(1000, self._sched_tick)
         if getattr(args, "single", False):
             threading.Thread(target=self._instance_server,
                              daemon=True).start()
@@ -7513,6 +7567,7 @@ class App:
                 "ui_set": getattr(self, "ui_set", False),
                 "bg_close": getattr(self, "bg_close", False),
                 "on_top": getattr(self, "on_top", False),
+                "sched": getattr(self, "sched", None),
                 "web_zoom": getattr(self, "web_zoom", 0.9),
                 "gemini_key": key_save(GEMINI["key"]),
                 "remote": {"url": REMOTE["url"],
@@ -7634,6 +7689,7 @@ class App:
                 "version": APP_VERSION,
                 "zoom": getattr(self, "web_zoom", 0.9),
                 "bg_close": getattr(self, "bg_close", False),
+                "sched": self._sched_snap(),
                 "autostart": self._autostart_cached(),
                 "update": ({"build": self.update_avail.get("build"),
                             "notes": self.update_avail.get("notes", "")}
@@ -8149,6 +8205,13 @@ class App:
             return True, "Classic window opened"
         if n == "autostart":
             return self.set_autostart(bool(c.get("on")))
+        if n == "start_later":
+            try:
+                return self.start_later(parse_later(c), c.get("awake", True))
+            except ValueError as e:
+                return False, str(e)
+        if n == "cancel_later":
+            return self.cancel_later()
         if n == "bg_close":
             self.bg_close = bool(c.get("on"))
             self._save_settings()
@@ -8237,6 +8300,7 @@ class App:
                 "step": lv.get("step", "") if run else "", "status": st,
                 "read": str(rd.get("text", ""))[:300],
                 "ai": self._ai_snap(),
+                "sched": self._sched_snap(),
                 "error": st if st.startswith("✖") else "",
                 "vars": {k: (v[:200] if isinstance(v, str) else fmt(v))
                          for k, v in list(vs.items())[:60]},
@@ -8405,6 +8469,161 @@ class App:
             self._as_v, self._as_t = autostart_on(), t
         return self._as_v
 
+    # ---------------------------------------------------------- ⏰ start later
+    def start_later(self, at, awake=True, quiet=False):
+        if self.running():
+            return False, "KeyPresser is running - stop it first"
+        self.sched = {"at": float(at), "awake": bool(awake),
+                      "quiet": bool(quiet)}
+        self._save_settings()
+        self._awake()
+        self._sched_win()
+        t = time.strftime("%H:%M", time.localtime(at))
+        self.log(f"start later {t} awake={int(bool(awake))}")
+        return True, (f"⏰ starts at {t} (in {left_text(at - time.time())})"
+                      + (" · ☕ PC kept awake" if awake else ""))
+
+    def cancel_later(self):
+        had = self.sched is not None
+        self.sched = None
+        self._save_settings()
+        self._awake()
+        self._sched_win()
+        if had:
+            self.log("start later cancelled")
+            self.status.set("⏰ Timer cancelled")
+        return True, ("⏰ timer cancelled" if had else "there was no timer")
+
+    def _awake(self):
+        on = bool(self.running() or (self.sched and self.sched["awake"]))
+        if on != getattr(self, "_awake_on", None):
+            self._awake_on = on
+            keep_awake(on)
+
+    def _sched_tick(self):
+        try:
+            sc = self.sched
+            self._awake()
+            if sc:
+                left = sc["at"] - time.time()
+                if left <= 0:
+                    self.sched = None
+                    self._save_settings()
+                    self._sched_win()
+                    if not self.running():
+                        if sc.get("quiet"):
+                            self._remote_run_t = time.time()
+                        self.log("start later: starting")
+                        self.start()
+                else:
+                    msg = f"⏰ Starts in {left_text(left)}"
+                    if not self.running():
+                        self.status.set(msg + " · " + time.strftime(
+                            "%H:%M", time.localtime(sc["at"])))
+                    lb = getattr(self, "_sw_lbl", None)
+                    if lb is not None:
+                        lb.config(text=msg)
+        except Exception:
+            pass
+        self.root.after(1000, self._sched_tick)
+
+    def _sched_win(self):
+        """A small always-visible countdown in the corner of the screen."""
+        w = getattr(self, "_sw", None)
+        if not self.sched:
+            if w is not None:
+                try:
+                    w.destroy()
+                except Exception:
+                    pass
+            self._sw = self._sw_lbl = None
+            return
+        if w is not None:
+            return
+        w = self._sw = tk.Toplevel(self.root)
+        w.overrideredirect(True)
+        w.attributes("-topmost", True)
+        w.configure(bg="#1e1b4b")
+        f = tk.Frame(w, bg="#1e1b4b", padx=12, pady=8)
+        f.pack()
+        self._sw_lbl = tk.Label(f, text="⏰", bg="#1e1b4b", fg="white",
+                                font=(FONT, sz(14), "bold"))
+        self._sw_lbl.pack(side="left", padx=(0, 10))
+        sub = tk.Label(f, text=("☕ PC stays awake" if self.sched["awake"]
+                                else ""), bg="#1e1b4b", fg="#a5b4fc",
+                       font=(FONT, sz(9)))
+        sub.pack(side="left", padx=(0, 8))
+        big_button(f, "▶ Now", lambda: (self.cancel_later(), self.start()),
+                   bg="#16a34a", abg="#22c55e", size=10, padx=8, pady=3
+                   ).pack(side="left", padx=(0, 4))
+        big_button(f, "✖", self.cancel_later, bg="#b91c1c", abg="#dc2626",
+                   size=10, padx=8, pady=3).pack(side="left")
+        w.update_idletasks()
+        sw_, sh_ = w.winfo_screenwidth(), w.winfo_screenheight()
+        w.geometry(f"+{sw_ - w.winfo_reqwidth() - 16}+"
+                   f"{sh_ - w.winfo_reqheight() - 60}")
+
+    def later_dialog(self):
+        """⏰ Classic window: pick when to start."""
+        if self.running():
+            messagebox.showinfo("KeyPresser", "Stop KeyPresser first.",
+                                parent=self.root)
+            return
+        d = tk.Toplevel(self.root)
+        d.title("⏰ Start later")
+        d.configure(bg=self.BG, padx=18, pady=14)
+        d.attributes("-topmost", True)
+        d.transient(self.root)
+        val = tk.StringVar(value="60")
+        unit = tk.StringVar(value="minutes")
+        at = tk.StringVar(value="")
+        awake = tk.BooleanVar(value=True)
+        tk.Label(d, text="Start the open sequence in…", bg=self.BG,
+                 font=(FONT, sz(12), "bold")).pack(anchor="w")
+        q = tk.Frame(d, bg=self.BG)
+        q.pack(fill="x", pady=(6, 4))
+        for t, v, u in (("15 min", "15", "minutes"), ("30 min", "30",
+                        "minutes"), ("1 hour", "1", "hours"),
+                        ("2 hours", "2", "hours")):
+            big_button(q, t, lambda v=v, u=u: (val.set(v), unit.set(u),
+                                               at.set("")),
+                       bg="#6366f1", abg="#818cf8", size=10,
+                       padx=8, pady=4).pack(side="left", padx=(0, 4))
+        r1 = tk.Frame(d, bg=self.BG)
+        r1.pack(fill="x", pady=4)
+        NumField(r1, val, step=5, minv=1, maxv=10000, width=6).pack(
+            side="left")
+        ttk.Combobox(r1, textvariable=unit, values=["minutes", "hours"],
+                     width=8, state="readonly").pack(side="left", padx=6)
+        r2 = tk.Frame(d, bg=self.BG)
+        r2.pack(fill="x", pady=4)
+        tk.Label(r2, text="…or at a time (like 14:30):", bg=self.BG,
+                 font=(FONT, sz(11))).pack(side="left")
+        tk.Entry(r2, textvariable=at, width=8, font=(FONT, sz(12))).pack(
+            side="left", padx=6)
+        Toggle(d, "☕ Keep the PC awake (no sleep, screen stays on)",
+               awake).pack(fill="x", pady=(8, 4))
+
+        def go():
+            try:
+                t_ = parse_later({"at": at.get()} if at.get().strip() else
+                                 {unit.get(): val.get()})
+            except ValueError as e:
+                messagebox.showerror("⏰", str(e), parent=d)
+                return
+            ok, m = self.start_later(t_, awake.get())
+            d.destroy()
+            self.status.set(m)
+        b = tk.Frame(d, bg=self.BG)
+        b.pack(fill="x", pady=(10, 0))
+        big_button(b, "⏰ Set timer", go, bg="#4f46e5", abg="#6366f1",
+                   size=12, pady=7).pack(side="right")
+        if self.sched:
+            big_button(b, "✖ Cancel the timer", lambda: (self.cancel_later(),
+                                                         d.destroy()),
+                       bg="#b91c1c", abg="#dc2626", size=11, pady=7
+                       ).pack(side="left")
+
     def _pin_look(self):
         b = getattr(self, "pin_btn", None)
         if b is None:
@@ -8426,6 +8645,14 @@ class App:
         self._pin_look()
         self._save_settings()
         return self.on_top
+
+    def _sched_snap(self):
+        sc = getattr(self, "sched", None)
+        if not sc:
+            return None
+        return {"at": sc["at"], "left": max(0, round(sc["at"] - time.time())),
+                "awake": sc["awake"],
+                "at_text": time.strftime("%H:%M", time.localtime(sc["at"]))}
 
     def _ai_snap(self):
         a = getattr(self, "last_ai", None)
@@ -8585,6 +8812,14 @@ class App:
             self.start()
             return (self.running(), "started" if self.running() else
                     "could not start (no steps?)")
+        if n == "start_later":
+            try:
+                at_ = parse_later(c)
+            except ValueError as e:
+                return False, str(e)
+            return self.start_later(at_, c.get("awake", True), quiet=True)
+        if n == "cancel_later":
+            return self.cancel_later()
         if n == "stop":
             if not run:
                 return True, "was not running"
@@ -8926,6 +9161,9 @@ class App:
                                   bg="#4338ca", abg="#6366f1", size=11,
                                   padx=9, pady=6)
         self.pin_btn.pack(side="right", padx=(0, 6))
+        big_button(topbar, "⏰", self.later_dialog, bg="#4338ca",
+                   abg="#6366f1", size=11, padx=9, pady=6
+                   ).pack(side="right", padx=(0, 6))
         self._pin_look()
         big_button(topbar, "🚀", self.startup_dialog, bg="#0f766e",
                    abg="#14b8a6", size=11, padx=9, pady=6
@@ -10005,6 +10243,11 @@ class App:
         self._launch(target)
 
     def _launch(self, target):
+        if getattr(self, "sched", None):
+            self.sched = None                # started now: timer not needed
+            self._save_settings()
+            self._sched_win()
+        self.root.after(50, self._awake)
         self.stop.clear()
         self.pause.clear()
         self.paused_total = 0.0
@@ -11347,6 +11590,7 @@ class App:
                     APP_VARS[nm_] = tgt[nm_]
                     self._save_settings()
                 elif msg == "finished":
+                    self.root.after(300, self._awake)
                     rp, self.report = getattr(self, "report", None), None
                     if rp is not None:
                         self._send_report(rp, val)

@@ -42,7 +42,7 @@ ONLINE_SECS = 45      # no heartbeat for this long = offline
 APP_CMDS = {"start", "stop", "pause", "resume", "restart_project",
             "open_project", "restart_app", "skip_step", "goto_step",
             "next_loop", "set_var", "shot", "get_terms", "update_app",
-            "check_update", "get_file", "put_file", "steppics", "run_step"}
+            "check_update", "get_file", "put_file", "steppics", "run_step", "start_later", "cancel_later"}
 KEY_CMDS = {"key", "type", "click", "scroll"}          # need "allow remote keyboard"
 
 app = Flask(__name__)
@@ -448,7 +448,7 @@ def summary(name):
             "step": s.get("step", ""), "loop": s.get("loop", ""),
             "status": s.get("status", ""), "error": s.get("error", ""),
             "read": s.get("read", ""), "vars": s.get("vars", {}),
-            "ai": s.get("ai"),
+            "ai": s.get("ai"), "sched": s.get("sched"),
             "counts": s.get("counts", {}), "projects": s.get("projects", []),
             "keys_allowed": bool(s.get("keys_allowed")),
             "version": s.get("version", ""), "pc": s.get("pc", ""),
@@ -1152,7 +1152,7 @@ input,select{font-size:16px;padding:9px;border:2px solid #d5dcf2;border-radius:1
 .dot{display:inline-block;width:11px;height:11px;border-radius:50%;margin-right:6px}
 .running{background:#10b981}.paused{background:#f59e0b}.stopped{background:#94a3b8}
 .offline{background:#e11d48}
-.muted{color:#64748b;font-size:13px}.aibox{margin-top:10px;border:1px solid #c7d2fe;background:#eef2ff;border-radius:12px;padding:10px 12px}
+.muted{color:#64748b;font-size:13px}.schedbox{display:flex;gap:10px;align-items:center;margin-top:10px;background:#eef2ff;border:1px solid #c7d2fe;border-radius:12px;padding:8px 12px}.aibox{margin-top:10px;border:1px solid #c7d2fe;background:#eef2ff;border-radius:12px;padding:10px 12px}
 .aibox.bad{border-color:#fecaca;background:#fef2f2}.aibox pre{white-space:pre-wrap;word-break:break-word;margin:8px 0 0;font:14px/1.45 system-ui,sans-serif;max-height:320px;overflow:auto;background:#fff;border-radius:10px;padding:10px}.grid{display:grid;gap:12px}
 html,body{overflow-x:hidden}input,select{min-width:0;max-width:100%}
 .row{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
@@ -1294,6 +1294,8 @@ transform:translate(-50%,-50%)}
 <div>
  <div class=card><div id=head style="font-size:18px;font-weight:600"></div>
   <div id=step class=muted></div><div id=read class=muted></div>
+  <div id=schedbox class=schedbox style="display:none"><b id=schedt>⏰</b><span id=scheds class=muted style="flex:1"></span>
+   <button onclick="cmd('cancel_later')">✖ Cancel timer</button></div>
   <div id=aibox class=aibox style="display:none"><div class=row style="gap:8px;align-items:center">
    <b id=aihd>🤖 Last AI reply</b><span id=aiwhen class=muted style="flex:1"></span>
    <button onclick="aiCopy(this)">⧉ Copy</button><button onclick="aiMail()">✉ The mail it answered</button></div>
@@ -1355,6 +1357,7 @@ transform:translate(-50%,-50%)}
   <button class=pconly onclick="cmd('next_loop')">🔄 Next loop</button>
   <button class=pconly onclick="gotoStep()">↩ Go to step…</button>
   <button onclick="runStep()" title="Run one step or a whole group once, as a test">▶ Run a step…</button>
+  <button onclick="later()" title="Start the open sequence later - a countdown shows on the PC">⏰ Start later…</button>
   <button onclick="lastRun(NAME)" title="What the last ▶ Run did, read and set">📋 Last run result</button>
   <button class=pconly onclick="if(confirm('Restart KeyPresser on this PC?'))cmd('restart_app')">♻ Restart app</button>
   <button onclick="guestDlg()">🔗 Guest link</button>
@@ -1439,6 +1442,11 @@ function aiCopy(b){const A=window._ai;if(!A)return;navigator.clipboard.writeText
 function aiMail(){const A=window._ai;alert(A&&A.mail?'The text the AI read:\\n\\n'+A.mail:'(no mail text was kept)')}
 function typeText(){let t=document.getElementById('txt'); if(t.value){cmd('type',{text:t.value}); t.value=''}}
 function gotoStep(){let n=prompt('Go to step number:'); if(n)cmd('goto_step',{n:+n})}
+function later(){let v=prompt('Start the open sequence later.\\nMinutes (like 45), hours (like 2h) or a time (like 14:30):','60');
+ if(!v)return;v=v.trim().toLowerCase();let a;
+ if(/^\\d{1,2}[:.]\\d{2}\\s*(am|pm)?$/.test(v))a={at:v};else if(/h/.test(v))a={hours:parseFloat(v)};else a={minutes:parseFloat(v)};
+ if(!a.at&&!(a.hours>0||a.minutes>0))return alert('Write minutes like 45, hours like 2h, or a time like 14:30');
+ a.awake=confirm('☕ Keep the PC awake until then (no sleep, screen stays on)?\\n\\nOK = yes · Cancel = no');cmd('start_later',a)}
 function runStep(){let n=prompt('Run which step once? (in the open sequence)\\nA number like 3 - or 3.2 for sub-step 2 of group 3. A group runs all its sub-steps.');
  if(!n)return;const p=String(n).trim().split('.').map(x=>parseInt(x,10));
  if(p.some(x=>!(x>0)))return alert('Write a step number like 3 or 3.2');cmd('run_step',{path:p,one_based:true})}
@@ -1465,6 +1473,12 @@ async function tick(){
  document.getElementById('head').textContent=(S.project||'-')+(S.sequence?'  ·  '+S.sequence:'')+(S.loop?'  ·  loop '+S.loop:'');
  document.getElementById('step').textContent=S.step||S.status||'';
  document.getElementById('read').textContent=S.read?'Last read: '+S.read:'';
+ {const sc=S.sched,sb=document.getElementById('schedbox');
+  if(sc&&S.online&&S.state=='stopped'){sb.style.display='';const l=Math.max(0,Math.round(sc.at-Date.now()/1000));
+   const h=Math.floor(l/3600),m=Math.floor(l%3600/60);
+   document.getElementById('schedt').textContent='⏰ Starts in '+(h?h+' h '+m+' min':m+' min '+(l%60)+' s');
+   document.getElementById('scheds').textContent='at '+sc.at_text+' (PC time)'+(sc.awake?' · ☕ PC kept awake':'')}
+  else sb.style.display='none'}
  const A=S.ai,ab=document.getElementById('aibox');window._ai=A;
  if(A&&(A.text||A.err)){ab.style.display='';ab.className='aibox'+(A.ok?'':' bad');
   document.getElementById('aihd').textContent=A.ok?(A.how=='Gemini'?'🤖 AI reply':'💬 Ready reply')+' → {'+(A.var||'reply')+'}':'✖ AI reply failed';
