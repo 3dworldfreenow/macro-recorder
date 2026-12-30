@@ -1,0 +1,71 @@
+#!/bin/bash
+# KeyPresser ☁ Server PC helper. Installed as root by setup-server-pc.sh to
+# /usr/local/sbin/kp-serverpc; the server (user keypresser) may run ONLY this
+# with sudo. Every name is checked; no other commands can be passed in.
+set -u
+VER=1
+APP=/opt/keypresser/serverpc          # Dockerfile, start.sh, kp_linux.py, KeyPresser.py
+ROOT=/opt/keypresser/data/serverpc    # one folder per server PC (Chrome profiles, settings)
+IMG=kp-serverpc
+cmd=${1:-}; name=${2:-}
+die() { echo "ERROR: $*" >&2; exit 1; }
+need_name() {
+  [[ "$name" =~ ^[a-z0-9][a-z0-9-]{0,29}$ ]] || die "bad name"
+  C="kp-spc-$name"; D="$ROOT/$name"
+}
+uid=$(id -u keypresser 2>/dev/null) || die "no user keypresser"
+gid=$(id -g keypresser)
+command -v docker >/dev/null || die "Docker is not installed - run setup-server-pc.sh"
+
+case "$cmd" in
+  version) echo "$VER" ;;
+  build)
+    [ -f "$APP/Dockerfile" ] || die "no $APP/Dockerfile - update the server first"
+    docker build --pull -t "$IMG" "$APP" 2>&1 | tail -n 25
+    exit "${PIPESTATUS[0]}" ;;
+  start)
+    need_name
+    [ -f "$D/kp.env" ] || die "no $D/kp.env"
+    docker image inspect "$IMG" >/dev/null 2>&1 || {
+      echo "first start: building the browser box (5-10 min)…"
+      docker build -t "$IMG" "$APP" >/tmp/kp-spc-build.log 2>&1 || {
+        tail -n 20 /tmp/kp-spc-build.log; die "build failed"; }
+    }
+    docker rm -f "$C" >/dev/null 2>&1
+    [ -d "$D" ] && [ ! -L "$D" ] || die "bad folder $D"
+    mem=$(grep -E '^KP_MEM=[0-9]+[mg]$' "$D/kp.env" | cut -d= -f2); mem=${mem:-3g}
+    scr=$(grep -E '^KP_SCREEN=[0-9]+x[0-9]+x24$' "$D/kp.env" | cut -d= -f2)
+    docker run -d --name "$C" --restart unless-stopped \
+      --user "$uid:$gid" --memory "$mem" --memory-swap "$mem" --cpus 2 \
+      --shm-size 1g --pids-limit 1000 --cap-drop ALL \
+      --security-opt no-new-privileges \
+      --env-file "$D/kp.env" -e HOME=/data -e KP_SCREEN="${scr:-1366x768x24}" \
+      -v "$APP:/app:ro" -v "$D:/data" \
+      --log-opt max-size=5m --log-opt max-file=2 \
+      "$IMG" >/dev/null && echo "started $C" ;;
+  stop)    need_name; docker rm -f "$C" >/dev/null 2>&1; echo "stopped $C" ;;
+  restart) need_name; docker restart -t 5 "$C" >/dev/null && echo "restarted $C" ;;
+  chrome-off)  # close the browser only (the app keeps running)
+    need_name; docker exec "$C" pkill -f /opt/google/chrome/chrome; echo ok ;;
+  login)       # open Chrome with a profile on the Gmail sign-in page
+    need_name; prof=${3:-}
+    [[ "$prof" =~ ^[A-Za-z0-9][A-Za-z0-9\ _.@-]{0,39}$ ]] || die "bad profile name"
+    docker exec -d -u "$uid:$gid" -e DISPLAY=:99 -e HOME=/data "$C" \
+      google-chrome --user-data-dir=/data/chrome --profile-directory="$prof" \
+      --no-first-run --no-default-browser-check --password-store=basic \
+      --disable-dev-shm-usage --no-sandbox --test-type --start-maximized \
+      --new-window "https://accounts.google.com/ServiceLogin?continue=https://mail.google.com/mail/" \
+      && echo "opened $prof" ;;
+  status)
+    need_name
+    docker inspect -f '{{.State.Status}} {{.State.StartedAt}}' "$C" 2>/dev/null || echo "none"
+    docker stats --no-stream --format '{{.MemUsage}} {{.CPUPerc}}' "$C" 2>/dev/null ;;
+  logs)    need_name; docker logs --tail 60 "$C" 2>&1 | grep -v 'dbus\|ERROR:.*component' ;;
+  remove)  # stop it and delete its Chrome profiles and settings
+    need_name; docker rm -f "$C" >/dev/null 2>&1; rm -rf -- "$D"; echo "removed $C" ;;
+  info)
+    free -m | awk '/Mem:/{print "mem_total="$2" mem_free="$7} /Swap:/{print "swap="$2}'
+    docker image inspect -f 'image={{.Created}}' "$IMG" 2>/dev/null || echo "image=none"
+    docker ps --filter name=kp-spc- --format 'running={{.Names}}' ;;
+  *) die "use: version|build|info|start|stop|restart|chrome-off|login|status|logs|remove NAME" ;;
+esac

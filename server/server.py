@@ -1037,6 +1037,10 @@ def ui_server_update():
             f.write(old)                         # undo: copy this back
         with open(me, "wb") as f:                # keeps owner / permissions
             f.write(code)
+        try:
+            spc_get_files()                      # ☁ Server PC files too
+        except Exception:
+            pass
     except PermissionError:
         return jsonify(ok=False, msg="no permission to write server.py - "
                        "run: chown keypresser: " + me)
@@ -1053,6 +1057,231 @@ def ui_server_update():
         os.execv(sys.executable, [sys.executable, me] + sys.argv[1:])
     threading.Thread(target=restart, daemon=True).start()
     return jsonify(ok=True, msg="updated - the server restarts now")
+
+
+# ------------------------------------------------ ☁ Server PC
+# The real KeyPresser app in a Docker box on this server (virtual screen +
+# Google Chrome). Started / stopped only through the root helper
+# /usr/local/sbin/kp-serverpc, which setup-server-pc.sh installs.
+SPC_APP = os.path.join(HERE, "serverpc")
+SPC_ROOT = os.path.join(DATA, "serverpc")
+SPC_HELPER = os.environ.get("KP_SPC_HELPER", "/usr/local/sbin/kp-serverpc")
+SPC_FILES = ("Dockerfile", "start.sh", "kp_linux.py", "KeyPresser.py",
+             "kp-serverpc", "setup-server-pc.sh", "VERSION")
+SPC_BUSY = {}
+
+
+def spc_slug(name):
+    s = re.sub(r"[^a-z0-9]+", "-", name.lower()).strip("-")[:30].strip("-")
+    return s or "pc"
+
+
+def spc_run(*args, timeout=60):
+    """Run the root helper. Returns (ok, text)."""
+    import subprocess
+    if not os.path.exists(SPC_HELPER):
+        return False, "not set up yet - run setup-server-pc.sh once"
+    try:
+        pre = [] if os.environ.get("KP_SPC_HELPER") else ["sudo", "-n"]
+        r = subprocess.run(pre + [SPC_HELPER] + list(args),
+                           capture_output=True, text=True, timeout=timeout)
+    except subprocess.TimeoutExpired:
+        return False, "took too long"
+    except Exception as e:
+        return False, str(e)
+    out = (r.stdout + r.stderr).strip()
+    return r.returncode == 0, out[-3000:]
+
+
+def spc_get_files():
+    """Get the ☁ Server PC files (serverpc.tar.gz) from the release."""
+    import io
+    import tarfile
+    data = _get_url(UPDATE_BASE + "/serverpc.tar.gz", 120)
+    os.makedirs(SPC_APP, exist_ok=True)
+    n = 0
+    with tarfile.open(fileobj=io.BytesIO(data), mode="r:gz") as tf:
+        for m in tf.getmembers():
+            nm = os.path.basename(m.name)
+            if not m.isfile() or nm not in SPC_FILES:
+                continue                       # only the known files
+            body = tf.extractfile(m).read()
+            tmp = os.path.join(SPC_APP, "." + nm + ".new")
+            with open(tmp, "wb") as f:
+                f.write(body)
+            os.chmod(tmp, 0o755 if nm.endswith(".sh") or
+                     nm == "kp-serverpc" else 0o644)
+            os.replace(tmp, os.path.join(SPC_APP, nm))
+            n += 1
+    if n < 5:
+        raise RuntimeError("serverpc.tar.gz looks broken")
+    return n
+
+
+def spc_list():
+    with LOCK:
+        return [(t, i) for t, i in PCS.items() if i.get("cloud")]
+
+
+def spc_profiles(slug):
+    d = os.path.join(SPC_ROOT, slug, "chrome")
+    out = []
+    try:
+        for n in sorted(os.listdir(d)):
+            if os.path.isfile(os.path.join(d, n, "Preferences")) and \
+                    n not in ("System Profile", "Guest Profile"):
+                out.append(n)
+    except OSError:
+        pass
+    return out
+
+
+def spc_write_env(slug, tok, url, info):
+    d = os.path.join(SPC_ROOT, slug)
+    os.makedirs(d, mode=0o700, exist_ok=True)
+    lines = [f"KP_URL={url}", f"KP_TOKEN={tok}",
+             f"KP_MEM={info.get('mem', '3g')}",
+             f"KP_SCREEN={info.get('screen', '1366x768x24')}"]
+    fd = os.open(os.path.join(d, "kp.env"),
+                 os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w") as f:
+        f.write("\n".join(lines) + "\n")
+
+
+@app.get("/serverpc")
+@login_required
+def spc_page():
+    return render_template_string(SPC_HTML)
+
+
+@app.get("/ui/serverpc")
+@login_required
+def ui_spc():
+    ok, ver = spc_run("version", timeout=10)
+    have = {f: os.path.exists(os.path.join(SPC_APP, f)) for f in SPC_FILES}
+    try:
+        with open(os.path.join(SPC_APP, "VERSION")) as f:
+            want = f.read().strip()
+    except OSError:
+        want = ""
+    info = {}
+    if ok:
+        _, txt = spc_run("info", timeout=20)
+        for ln in txt.splitlines():
+            k, _, v = ln.partition("=")
+            info.setdefault(k.strip(), []).append(v.strip())
+    pcs = []
+    for t, i in spc_list():
+        slug = i["cloud"]
+        st = ""
+        if ok:
+            _, st = spc_run("status", slug, timeout=20)
+        pcs.append({"name": i["name"], "slug": slug, "status": st,
+                    "busy": SPC_BUSY.get(slug, ""),
+                    "online": summary(i["name"])["online"],
+                    "mem": i.get("mem", "3g"),
+                    "profiles": spc_profiles(slug)})
+    return jsonify(ready=ok, helper=ver if ok else "", why="" if ok else ver,
+                   files=have, want=want, info=info, pcs=pcs,
+                   setup=f"sudo bash {SPC_APP}/setup-server-pc.sh",
+                   here_ok=HERE == "/opt/keypresser")
+
+
+def _spc_bg(slug, fn):
+    def work():
+        try:
+            fn()
+        finally:
+            SPC_BUSY.pop(slug, None)
+    threading.Thread(target=work, daemon=True).start()
+
+
+@app.post("/ui/serverpc/<action>")
+@login_required
+def ui_spc_action(action):
+    d = request.get_json(silent=True) or {}
+    if action == "files":
+        try:
+            n = spc_get_files()
+        except Exception as e:
+            return jsonify(ok=False, msg=f"✖ {e}")
+        return jsonify(ok=True, msg=f"✔ got {n} files")
+    if action == "build":
+        if SPC_BUSY.get("_build"):
+            return jsonify(ok=False, msg="already building")
+        SPC_BUSY["_build"] = "building…"
+
+        def b():
+            ok, out = spc_run("build", timeout=1800)
+            SPC_BUSY["_last_build"] = ("✔ built" if ok else "✖ ") + \
+                ("" if ok else out[-400:])
+        _spc_bg("_build", b)
+        return jsonify(ok=True, msg="building the browser box - a few minutes")
+    if action == "add":
+        name = (d.get("name") or "").strip()
+        url = (d.get("url") or "").strip().rstrip("/")
+        if not name or len(name) > 40 or any(c in name for c in "/\\?#<>\"'"):
+            return jsonify(ok=False, msg="name: letters, numbers, - and spaces")
+        if not re.match(r"^https?://[A-Za-z0-9.:\-\[\]]+$", url):
+            return jsonify(ok=False, msg="bad server address")
+        slug = spc_slug(name)
+        with LOCK:
+            if any(i["name"] == name for i in PCS.values()):
+                return jsonify(ok=False, msg="that name exists")
+            if any(i.get("cloud") == slug for i in PCS.values()):
+                return jsonify(ok=False, msg="pick another name")
+            tok = "kp_" + secrets.token_urlsafe(24)
+            PCS[tok] = {"name": name, "created": time.time(), "cloud": slug,
+                        "url": url}
+            save_pcs()
+            info = dict(PCS[tok])
+        try:
+            spc_write_env(slug, tok, url, info)
+        except Exception as e:
+            return jsonify(ok=False, msg=f"✖ {e} - run setup-server-pc.sh")
+        SPC_BUSY[slug] = "starting…"
+        _spc_bg(slug, lambda: spc_run("start", slug, timeout=1800))
+        return jsonify(ok=True, msg="☁ starting - the first time takes a "
+                       "few minutes", name=name)
+    name = d.get("name", "")
+    tok, info = next(((t, i) for t, i in spc_list() if i["name"] == name),
+                     (None, None))
+    if not info:
+        return jsonify(ok=False, msg="no such server PC")
+    slug = info["cloud"]
+    if action in ("start", "restart"):
+        if "mem" in d and re.match(r"^[1-6]g$", str(d["mem"])):
+            with LOCK:
+                PCS[tok]["mem"] = d["mem"]
+                save_pcs()
+                info = dict(PCS[tok])
+        spc_write_env(slug, tok, info.get("url", ""), info)
+        SPC_BUSY[slug] = "starting…"
+        _spc_bg(slug, lambda: spc_run("start", slug, timeout=1800))
+        return jsonify(ok=True, msg="starting…")
+    if action in ("stop", "chrome-off", "logs"):
+        ok, out = spc_run(action, slug, timeout=60)
+        return jsonify(ok=ok, msg=out if action != "logs" else "", logs=out)
+    if action == "login":
+        prof = (d.get("profile") or "").strip()
+        if not re.match(r"^[A-Za-z0-9][A-Za-z0-9 _.@-]{0,39}$", prof):
+            return jsonify(ok=False, msg="profile name: letters, numbers, "
+                           "- _ . @ (up to 40)")
+        ok, out = spc_run("login", slug, prof, timeout=30)
+        return jsonify(ok=ok, msg=out if not ok else
+                       "✔ Chrome opened - log in through ⚡ Live")
+    if action == "remove":
+        code = str(d.get("code", ""))
+        if not hmac.compare_digest(code.encode(), DELETE_CODE.encode()):
+            time.sleep(1)
+            return jsonify(ok=False, msg="wrong code")
+        ok, out = spc_run("remove", slug, timeout=120)
+        with LOCK:
+            PCS.pop(tok, None)
+            save_pcs()
+            STATE.pop(name, None)
+        return jsonify(ok=True, msg="removed" + ("" if ok else f" ({out})"))
+    return jsonify(ok=False, msg="unknown")
 
 
 @app.get("/pc/<name>")
@@ -1097,9 +1326,13 @@ def ui_del_pc(name):
             403
     with LOCK:
         t = pc_by_name(name)
+        slug = PCS[t].get("cloud")
         del PCS[t]
         save_pcs()
         STATE.pop(name, None)
+    if slug:                         # ☁ also stop + delete its box
+        threading.Thread(target=spc_run, args=("remove", slug),
+                         kwargs={"timeout": 120}, daemon=True).start()
     return jsonify(ok=True)
 
 
@@ -1541,6 +1774,7 @@ content="width=device-width,initial-scale=1"><title>KeyPresser PCs</title>
 <header><b>⌨ KeyPresser</b><span style="flex:1"></span>
 <span id=srv class=muted style="color:#c7d2fe;font-size:12px"></span>
 <a href=/library style="background:#ffffff1f;padding:7px 10px;border-radius:10px">📚 Library</a>
+<a href=/serverpc style="background:#ffffff1f;padding:7px 10px;border-radius:10px">☁ Server PC</a>
 <a href=/updates style="background:#ffffff1f;padding:7px 10px;border-radius:10px">⬆ Updates</a>
 <button id=srvup style="display:none;background:linear-gradient(135deg,#22c55e,#16a34a);color:#fff" onclick="srvUpdate()">⬆ Update server</button>
 <a href=/logout>Logout</a></header>
@@ -2745,6 +2979,66 @@ content="width=device-width,initial-scale=1"><title>Link ended</title></head>
 align-items:center;justify-content:center;height:100vh;margin:0;text-align:center">
 <div><div style="font-size:48px">⏱</div><h2>This link has ended</h2>
 <p style="color:#94a3b8">Ask for a new link if you still need to watch.</p></div></body></html>"""
+
+SPC_HTML = r"""<!doctype html><html><head><meta name=viewport
+content="width=device-width,initial-scale=1"><title>KeyPresser Server PC</title>
+<style>""" + BASE_CSS + r"""
+.k{margin:14px 0}.k h2{margin:0 0 6px;font-size:18px}.row2{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin:8px 0}
+.ok{color:#166534}.bad{color:#b91c1c}.old{color:#b45309}code{background:#f1f5f9;padding:3px 6px;border-radius:6px;word-break:break-all}
+.chip{display:inline-block;background:#eef2ff;color:#3730a3;border-radius:99px;padding:3px 10px;margin:2px;font-size:13px}
+pre{background:#0f172a;color:#e2e8f0;padding:10px;border-radius:10px;max-height:300px;overflow:auto;font-size:12px;white-space:pre-wrap}</style></head><body>
+<header><a href="/" style="color:#fff">⌨ KeyPresser</a><span style="flex:1"></span><b>☁ Server PC</b><span style="flex:1"></span><a href=/logout>Logout</a></header>
+<div class=bar></div><main>
+<div class=card><b>What it is</b><p class=muted style="margin:6px 0 0">A PC that lives <b>inside this server</b>: real Google Chrome on a
+virtual screen, running the same KeyPresser app as your Windows PCs. It shows up in <b>Your PCs</b> - open it to watch, use ⚡ Live, and run projects.
+Your Windows PC can be off. One Chrome <b>profile per Gmail</b>: make the profile here, then log in yourself through ⚡ Live.</p></div>
+<div class="card k" id=setup></div>
+<div id=list></div>
+<div class="card k"><h2>➕ New server PC</h2>
+<div class=row2><input id=nm placeholder="Name, e.g. Cloud 1" style="flex:1 1 200px"><button onclick="add()">☁ Add + start</button><span id=addmsg class=muted></span></div>
+<p class=muted style="margin:0">Each one uses about 1-3 GB of memory while Chrome is open.</p></div>
+<div class="card k" id=logbox style="display:none"><h2>📄 Log <small class=muted id=logname></small></h2><pre id=logs></pre></div>
+</main><script>
+const $=i=>document.getElementById(i),esc=s=>String(s==null?'':s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+async function post(a,d){const r=await (await fetch('/ui/serverpc/'+a,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(d||{})})).json();
+ return r}
+async function act(a,name,extra){const r=await post(a,Object.assign({name},extra||{}));
+ if(a=='logs'){$('logbox').style.display='';$('logname').textContent=name;$('logs').textContent=r.logs||r.msg||'';return}
+ if(r.msg)alert(r.msg);load()}
+async function add(){const n=$('nm').value.trim();if(!n)return;$('addmsg').textContent='⏳';
+ const r=await post('add',{name:n,url:location.origin});$('addmsg').textContent=r.msg||'';if(r.ok)$('nm').value='';load()}
+function login(name){const p=prompt('Profile name for this Gmail (e.g. gmail-deepak). Same name again = open that Gmail again.');
+ if(p)act('login',name,{profile:p.trim()})}
+function del(name){const c=prompt('Delete server PC “'+name+'” with ALL its Chrome profiles (Gmail logins)?\nType the delete code:');
+ if(c)act('remove',name,{code:c})}
+function mem(name,cur){const m=prompt('Memory for this server PC (1g - 6g). It restarts.',cur);if(m)act('restart',name,{mem:m.trim()})}
+let D=null;
+async function load(){D=await (await fetch('/ui/serverpc')).json();
+ const fl=Object.values(D.files).every(x=>x),inf=D.info||{};
+ $('setup').innerHTML=`<h2>⚙ Setup ${D.ready?'<small class=ok>✔ ready (helper '+esc(D.helper)+')</small>':'<small class=old>· one time</small>'}</h2>
+ ${D.ready&&D.want&&D.want!=D.helper?`<p class=old>New helper in the update - run the setup line below again.</p>`:''}
+ ${!D.here_ok?`<p class=bad>The server is not in /opt/keypresser - the helper expects that folder.</p>`:''}
+ <div class=row2><b>Files:</b> ${fl?'<span class=ok>✔ here</span>':'<span class=old>missing</span>'} <button onclick="post('files').then(r=>{alert(r.msg);load()})">⬇ Get files</button>
+ ${D.ready?`<button onclick="post('build').then(r=>{alert(r.msg);load()})">🔨 Rebuild browser box</button> <span class=muted>(new Chrome version - takes a few minutes)</span>`:''}</div>
+ ${D.ready?`<div class=row2 class=muted>${(inf.mem_total||[''])[0]?`Memory: <b>${esc(inf.mem_free)}</b> MB free of ${esc(inf.mem_total)} MB · swap ${esc(inf.swap)} MB · `:''}box built: ${esc((inf.image||['?'])[0]).slice(0,19)}</div>`:
+ `<p style="margin:6px 0">Log in to the server with SSH as root and run once:</p><p><code>${esc(D.setup)}</code></p>
+ <p class=muted style="margin:0">It installs Docker, adds 4 GB swap and builds the browser box (5-10 min). ${D.why?'<br>Now: '+esc(D.why):''}</p>`}`;
+ $('list').innerHTML=D.pcs.map(p=>{const run=/^running/.test(p.status);
+  return `<div class="card k"><h2>☁ ${esc(p.name)} <small class=${run?'ok':'old'}>${esc(p.busy||(run?'● running':'○ '+(p.status||'stopped').split(' ')[0]))}</small>
+   ${p.online?'<small class=ok>· app online</small>':''}</h2>
+  <div class=row2 class=muted>${esc((p.status.split('\n')[1]||''))}</div>
+  <div class=row2><a class=btn href="/pc/${encodeURIComponent(p.name)}"><button>👁 Open (watch / ⚡ Live / run)</button></a>
+   ${run?`<button onclick="act('stop','${esc(p.name)}')">⏹ Stop</button><button onclick="act('restart','${esc(p.name)}')">🔄 Restart</button>
+   <button onclick="act('chrome-off','${esc(p.name)}')">✖ Close Chrome</button>`:`<button onclick="act('start','${esc(p.name)}')">▶ Start</button>`}
+   <button onclick="mem('${esc(p.name)}','${esc(p.mem)}')">🧠 ${esc(p.mem)}</button>
+   <button onclick="act('logs','${esc(p.name)}')">📄 Log</button><button onclick="del('${esc(p.name)}')">🗑</button></div>
+  <div class=row2><b>Gmail profiles:</b> ${p.profiles.map(x=>`<span class=chip>${esc(x)}</span>`).join('')||'<span class=muted>none yet</span>'}
+   ${run?`<button onclick="login('${esc(p.name)}')">➕ Add / open Gmail login</button>`:''}</div>
+  <p class=muted style="margin:0">In a step: <b>Open link</b> → browser Chrome, profile = the name above.</p></div>`}).join('');
+}
+load();setInterval(()=>{if(!document.hidden)load()},8000);
+</script></body></html>"""
+
 
 UPDATES_HTML = r"""<!doctype html><html><head><meta name=viewport
 content="width=device-width,initial-scale=1"><title>KeyPresser updates</title>
