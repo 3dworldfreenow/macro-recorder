@@ -642,6 +642,13 @@ jobs:
           if ($order -ne "1:found,2:found,3:found,4:found,5:notfound,7:found") { throw "wrong step order" }
           "FIND TEST PASSED"
 
+      - name: Test 📋 saved lists in Gmail links
+        shell: pwsh
+        run: |
+          $env:PYTHONIOENCODING = "utf-8"
+          python tests\gmail_lists_test.py
+          if ($LASTEXITCODE -ne 0) { throw "gmail lists test failed" }
+
       - name: Test 🖼 Find picture (matching)
         shell: pwsh
         run: |

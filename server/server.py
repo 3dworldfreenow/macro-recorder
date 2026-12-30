@@ -2467,13 +2467,14 @@ function gParse(url){const r={acc:'0',folder:'Spam',cat:'Any tab',flags:[],words
   take(GF,'folder');take(GC,'cat');take(GL,'flags',true);
   m=q.match(/newer_than:(\d+)d/);if(m){r.days=+m[1];q=q.replace(m[0],' ')}q=q.trim();
   if(q.startsWith('from:')){r.sender=true;q=q.slice(5)}
-  if(/^\{.*\}$/.test(q))q=q.slice(1,-1);else if(q.split(/\s+/).length>1)r.any=false;
+  if(/^\{[A-Za-z_]\w*\}$/.test(q)){}       /* 📋 a saved list */
+  else if(/^\{.*\}$/.test(q))q=q.slice(1,-1);else if(q.split(/\s+/).length>1)r.any=false;
   r.words=(q.match(/"[^"]+"|\S+/g)||[]).map(w=>w.replace(/"/g,'')).join('\n');return r}
 function gQuery(g){const ws=g.words.split(/[\n,;]+/).map(w=>w.trim()).filter(Boolean).map(w=>w.includes(' ')?`"${w}"`:w);
   const p=[];if(GF[g.folder])p.push(GF[g.folder]);if(GC[g.cat])p.push(GC[g.cat]);for(const f of g.flags)p.push(GL[f]);
   if(ws.length){if(g.sender)p.push('from:'+(ws.length>1?'{'+ws.join(' ')+'}':ws[0]));else if(ws.length>1&&g.any)p.push('{'+ws.join(' ')+'}');else p.push(...ws)}
   if(+g.days)p.push('newer_than:'+(+g.days)+'d');return p.join(' ')}
-function gUrl(g){const q=gQuery(g);const h=q?'#search/'+encodeURIComponent(q).replace(/%20/g,'+'):'#inbox';const a=String(g.acc||'0').trim();
+function gUrl(g){const q=gQuery(g);const h=(q?'#search/'+encodeURIComponent(q).replace(/%20/g,'+'):'#inbox').replace(/%7B([A-Za-z_]\w*)%7D/g,'{$1}');const a=String(g.acc||'0').trim();
   if(/^\{\w+\}$/.test(a))return `https://mail.google.com/mail/u/${a}/${h}`;
   if(a.includes('@'))return 'https://mail.google.com/mail/u/?authuser='+encodeURIComponent(a).replace('%40','@')+h;
   return `https://mail.google.com/mail/u/${parseInt(a)||0}/${h}`}
@@ -2574,7 +2575,8 @@ function gmailUI(path){const st=stepAt(path);const g=gParse(st.url||'');const id
    `<label class=sf><span>Tab</span><select data-g=cat onchange="gUpd('${id}',${A(pj(path))})">${Object.keys(GC).map(o=>`<option ${o==g.cat?'selected':''}>${o}</option>`).join('')}</select></label>`,
    `<label class=sf><span>Last … days (0 = any)</span><input data-g=days type=number style="width:80px" value="${g.days}" oninput="gUpd('${id}',${A(pj(path))})"></label>`)}
   <div class=srow>${flags}</div>
-  <label class="sf full"><span>Words / domains - one per line</span><textarea data-g=words rows=4 oninput="gUpd('${id}',${A(pj(path))})">${A(g.words)}</textarea></label>
+  <label class="sf full"><span>Words / domains - one per line, or {domains} = a saved list (a variable - 🌐 global or this project)</span><textarea data-g=words rows=4 oninput="gUpd('${id}',${A(pj(path))})">${A(g.words)}</textarea></label>
+  <div class=srow>${Object.entries(Object.assign({},P&&P.gvars_all||{},P&&P.pvars||{})).filter(([k,v])=>/[\n,;|]/.test(String(v))).map(([k,v])=>`<button onclick="(function(b){const t=b.closest('.gm').querySelector('[data-g=words]');t.value='{${k}}';t.dispatchEvent(new Event('input'))})(this)">📋 {${A(k)}}</button>`).join('')}</div>
   ${row(`<label class=sf><span>Find mail with</span><select data-g=any onchange="gUpd('${id}',${A(pj(path))})"><option value=1 ${g.any?'selected':''}>Any of them (OR)</option><option value=0 ${g.any?'':'selected'}>All of them (AND)</option></select></label>`,
    `<label class=sf><span>Search in</span><select data-g=sender onchange="gUpd('${id}',${A(pj(path))})"><option value=0 ${g.sender?'':'selected'}>Anywhere in the mail</option><option value=1 ${g.sender?'selected':''}>Sender only</option></select></label>`)}
   <div class="gq mono" data-gq>${A(gQuery(g)||'(inbox)')}</div></div>`}

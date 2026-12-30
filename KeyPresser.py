@@ -1620,12 +1620,40 @@ def gmail_url(query, account="0"):
     from urllib.parse import quote_plus
     account = (account or "0").strip()
     q = "#search/" + quote_plus(query, safe="") if query else "#inbox"
+    # 📋 a saved list {domains} stays {domains}: filled in when the link opens
+    q = re.sub(r"%7B([A-Za-z_]\w*)%7D", r"{\1}", q)
     if re.fullmatch(r"\{[A-Za-z_]\w*\}", account):      # a variable
         return f"https://mail.google.com/mail/u/{account}/{q}"
     if "@" in account:
         return ("https://mail.google.com/mail/u/?authuser="
                 + quote_plus(account, safe="@") + q)
     return f"https://mail.google.com/mail/u/{int(account or 0)}/{q}"
+
+
+def gmail_lists(url, variables):
+    """📋 {name} in a Gmail search, where name is a saved list (a variable
+    like 'gmail.com, yahoo.com' or one per line) -> the whole list as an
+    "any of them" group {gmail.com yahoo.com}, read fresh at run time."""
+    from urllib.parse import quote_plus
+    if "mail.google.com" not in (url or "") or "#search/" not in url:
+        return url
+    head, tail = url.split("#search/", 1)
+
+    def one(m):
+        name = m.group(1)
+        if name not in variables:
+            return m.group(0)
+        items = [w.strip() for w in re.split(r"[\n,;|]+",
+                                             str(variables[name]))
+                 if w.strip()]
+        if not items:
+            return m.group(0)
+        enc = "+".join(quote_plus(f'"{w}"' if " " in w else w, safe="@")
+                       for w in items)
+        before = tail[:m.start()]
+        inside = before.count("%7B") > before.count("%7D")   # in {a b} already
+        return enc if len(items) == 1 or inside else "%7B" + enc + "%7D"
+    return head + "#search/" + re.sub(r"\{([A-Za-z_]\w*)\}", one, tail)
 
 
 def set_gmail_account(url, acc):
@@ -1689,7 +1717,9 @@ def parse_gmail_url(url):
         r["sender"] = True
         q = q.strip()[5:]
     q = q.strip()
-    if q.startswith("{") and q.endswith("}"):
+    if re.fullmatch(r"\{[A-Za-z_]\w*\}", q):     # 📋 a saved list
+        pass
+    elif q.startswith("{") and q.endswith("}"):
         q = q[1:-1]
     elif q.startswith("(") and q.endswith(")"):
         q = q[1:-1].replace(" OR ", " ")
@@ -4319,6 +4349,47 @@ class AccountDialog(Dialog):
 
 
 class GmailDialog(Dialog):
+    @staticmethod
+    def _list_names():
+        return sorted(k for k, v in APP_VARS.items()
+                      if re.search(r"[\n,;|]", str(v)))
+
+    def _use_list(self):
+        n = self._lists.get()
+        if not n:
+            return
+        self.text.delete("1.0", "end")
+        self.text.insert("1.0", "{" + n + "}")
+        self.update_preview()
+
+    def _save_list(self):
+        from tkinter import simpledialog
+        words = [w.strip() for w in self.text.get("1.0", "end").splitlines()
+                 if w.strip()]
+        if len(words) < 2:
+            messagebox.showinfo("📋", "Type 2 or more words or domains "
+                                "first (one per line).", parent=self)
+            return
+        n = simpledialog.askstring("📋 Save as a list", "Name of the list "
+                                   "(like domains):", parent=self)
+        if not n or not VAR_RE.match(n.strip()):
+            return
+        n = n.strip()
+        allp = messagebox.askyesno("📋 " + n, "Use this list in ALL "
+                                   "projects?\n\nYes = all projects · "
+                                   "No = only this project", parent=self)
+        app = getattr(App, "inst", None)
+        if app is None:
+            return
+        val = ", ".join(words)
+        (app.gvars if allp else app.pvars)[n] = val
+        APP_VARS[n] = val
+        app._save_settings()
+        self._lists.config(values=self._list_names())
+        self._lists.set(n)
+        self._use_list()
+
+
     """Build a Gmail search link: words / domains, account, folder."""
 
     def __init__(self, parent, url=""):
@@ -4391,6 +4462,16 @@ class GmailDialog(Dialog):
         soft_button(side, "⌨", lambda: (self.text.focus_set(),
                                         open_touch_keyboard()),
                     size=12, padx=10, pady=3).pack(fill="x")
+        lr = tk.Frame(b, bg=self.BG)          # 📋 saved lists (variables)
+        lr.pack(fill="x", pady=(0, 6))
+        self.label(lr, "📋 Saved list:", size=11).pack(side="left")
+        self._lists = ttk.Combobox(lr, width=16, state="readonly",
+                                   values=self._list_names())
+        self._lists.pack(side="left", padx=4)
+        soft_button(lr, "＋ Use", self._use_list, size=10, padx=8,
+                    pady=2).pack(side="left")
+        soft_button(lr, "💾 Save these as a list…", self._save_list,
+                    size=10, padx=8, pady=2).pack(side="left", padx=4)
 
         def paste():
             try:
@@ -10942,7 +11023,10 @@ class App:
                     i = max(0, min(len(steps) - 1, rj[1] - 1))
                     self.log(f"seq {ctx['loop']} remote goto {i + 1}")
             spent = 0.0          # time a step already used of its wait
-            st = resolve_vars(steps[i], ctx["vars"])
+            st0 = steps[i]
+            if st0.get("type") == "link" and "{" in str(st0.get("url", "")):
+                st0 = dict(st0, url=gmail_lists(st0["url"], ctx["vars"]))
+            st = resolve_vars(st0, ctx["vars"])
             nxt = i + 1
             sid = f"{prefix}{i + 1}"
             if not ctx["test"] and not prefix:

@@ -776,18 +776,31 @@ function gParse(url){const r={acc:'0',folder:'Spam',cat:'Any tab',flags:[],words
   take(GF,'folder');take(GC,'cat');take(GL,'flags',true);
   m=q.match(/newer_than:(\d+)d/);if(m){r.days=+m[1];q=q.replace(m[0],' ')}q=q.trim();
   if(q.startsWith('from:')){r.sender=true;q=q.slice(5)}
-  if(/^\{.*\}$/.test(q))q=q.slice(1,-1);else if(q.split(/\s+/).length>1)r.any=false;
+  if(/^\{[A-Za-z_]\w*\}$/.test(q)){}       /* 📋 a saved list */
+  else if(/^\{.*\}$/.test(q))q=q.slice(1,-1);else if(q.split(/\s+/).length>1)r.any=false;
   r.words=(q.match(/"[^"]+"|\S+/g)||[]).map(w=>w.replace(/"/g,'')).join('\n');return r}
 function gQuery(g){const ws=g.words.split(/[\n,;]+/).map(w=>w.trim()).filter(Boolean).map(w=>w.includes(' ')?`"${w}"`:w);
   const p=[];if(GF[g.folder])p.push(GF[g.folder]);if(GC[g.cat])p.push(GC[g.cat]);for(const f of g.flags)p.push(GL[f]);
   if(ws.length){if(g.sender)p.push('from:'+(ws.length>1?'{'+ws.join(' ')+'}':ws[0]));else if(ws.length>1&&g.any)p.push('{'+ws.join(' ')+'}');else p.push(...ws)}
   if(+g.days)p.push('newer_than:'+(+g.days)+'d');return p.join(' ')}
-function gUrl(g){const q=gQuery(g);const h=q?'#search/'+encodeURIComponent(q).replace(/%20/g,'+'):'#inbox';const a=String(g.acc||'0').trim();
+function gUrl(g){const q=gQuery(g);const h=(q?'#search/'+encodeURIComponent(q).replace(/%20/g,'+'):'#inbox').replace(/%7B([A-Za-z_]\w*)%7D/g,'{$1}');const a=String(g.acc||'0').trim();
   if(/^\{\w+\}$/.test(a))return `https://mail.google.com/mail/u/${a}/${h}`;
   if(a.includes('@'))return 'https://mail.google.com/mail/u/?authuser='+encodeURIComponent(a).replace('%40','@')+h;
   return `https://mail.google.com/mail/u/${parseInt(a)||0}/${h}`}
 let GG=null,GCB=null;
-function gmailDlg(url,cb){GG=gParse(url);GCB=cb;drawGmail()}
+let GV={};
+async function gmailDlg(url,cb){GG=gParse(url);GCB=cb;
+ try{const v=await (await fetch('/api/vars')).json();GV={g:v.g||{},p:v.p||{}}}catch(e){GV={g:{},p:{}}}drawGmail()}
+function gLists(){const out=[];for(const [w,d] of [['all',GV.g||{}],['this',GV.p||{}]])for(const [k,v] of Object.entries(d))
+  if(/[\n,;|]/.test(String(v)))out.push({k,w,n:String(v).split(/[\n,;|]+/).filter(x=>x.trim()).length});return out}
+function gUseList(k){GG.words='{'+k+'}';drawGmail()}
+async function gSaveList(){const ws=GG.words.split(/[\n,;]+/).map(w=>w.trim()).filter(Boolean);
+ if(ws.length<2)return toast('Type 2 or more words / domains first');
+ const n=(prompt('📋 Name of this list (like domains):','domains')||'').trim();if(!n)return;
+ if(!/^[A-Za-z_]\w*$/.test(n))return toast('Use letters, numbers and _ only');
+ const all=confirm('Use “'+n+'” in ALL projects?\n\nOK = all projects · Cancel = only this project');
+ const v=await (await fetch('/api/vars')).json();const g=v.g||{},p=v.p||{};(all?g:p)[n]=ws.join(', ');if(all)delete p[n];
+ const r=await cmd('set_vars',{g,p});if(r&&r.ok){GV={g,p};if(META&&META.vars&&!META.vars.includes(n))META.vars.push(n);gUseList(n);toast('📋 Saved “'+n+'” ('+ws.length+') - '+(all?'all projects':'this project'))}}
 function gSet(k,v){GG[k]=v;drawGmail()}
 function drawGmail(){const g=GG;const ch=(k,opts)=>`<div class="chips">${opts.map(o=>`<button class="chip ${String(g[k])==String(o)?'on':''}" onclick='gSet("${k}",${JSON.stringify(o)})'>${esc(o)}</button>`).join('')}</div>`;
   const vars=(META&&META.vars||[]).filter(v=>!['loop','rep','index'].includes(v));
@@ -796,7 +809,10 @@ function drawGmail(){const g=GG;const ch=(k,opts)=>`<div class="chips">${opts.ma
      <input class="in" style="width:220px" placeholder="or email / number" value="${/^\d$/.test(g.acc)?'':esc(g.acc)}" onchange="gSet('acc',this.value||'0')">`)}
    ${F('Folder',ch('folder',Object.keys(GF)))}${F('Tab',ch('cat',Object.keys(GC)))}
    ${F('Only mail that is',`<div class="chips">${Object.keys(GL).map(f=>`<button class="chip ${g.flags.includes(f)?'on':''}" onclick="gFlag('${f}')">${f}</button>`).join('')}</div>`)}
-   <div class="f"><label>Words / domains</label><textarea class="ta" style="flex:1;min-height:80px" placeholder="one per line" oninput="GG.words=this.value;$('gq').textContent=gQuery(GG)">${esc(g.words)}</textarea></div>
+   <div class="f"><label>Words / domains</label><textarea class="ta" style="flex:1;min-height:80px" placeholder="one per line - or {domains} for a saved list" oninput="GG.words=this.value;$('gq').textContent=gQuery(GG)">${esc(g.words)}</textarea></div>
+   ${F('📋 Saved lists',`<div class="chips">${gLists().map(l=>`<button class="chip ${g.words.trim()=='{'+l.k+'}'?'on':''}" title="${l.w=='all'?'all projects':'this project'}" onclick="gUseList('${l.k}')">{${esc(l.k)}} · ${l.n}${l.w=='all'?' 🌐':''}</button>`).join('')||'<span class="hint">none yet</span>'}
+     <button class="chip" onclick="gSaveList()">💾 Save these as a list…</button></div>`)}
+   <div class="hint">A list is a variable (🏷 Vars). 🌐 = all projects. Change it once there - every Gmail link with {name} uses the new words the next time it runs.</div>
    ${F('Find mail with',`<div class="chips"><button class="chip ${g.any?'on':''}" onclick="gSet('any',true)">Any of them (OR)</button><button class="chip ${!g.any?'on':''}" onclick="gSet('any',false)">All of them (AND)</button></div>`)}
    ${F('Search in',`<div class="chips"><button class="chip ${!g.sender?'on':''}" onclick="gSet('sender',false)">Anywhere in mail</button><button class="chip ${g.sender?'on':''}" onclick="gSet('sender',true)">Sender only</button></div>`)}
    ${F('Last … days',`<input class="in n" value="${g.days}" onchange="gSet('days',+this.value||0)"> <span style="color:var(--mute)">0 = any time</span>`)}
