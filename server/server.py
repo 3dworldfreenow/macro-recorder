@@ -43,7 +43,7 @@ APP_CMDS = {"start", "stop", "pause", "resume", "restart_project",
             "open_project", "restart_app", "skip_step", "goto_step",
             "next_loop", "set_var", "shot", "get_terms", "update_app",
             "check_update", "get_file", "put_file", "steppics", "run_step", "start_later", "cancel_later"}
-KEY_CMDS = {"key", "type", "click", "scroll"}          # need "allow remote keyboard"
+KEY_CMDS = {"key", "type", "click", "scroll", "swipe"}          # need "allow remote keyboard"
 
 app = Flask(__name__)
 if not os.path.exists(SECRET_FILE):
@@ -787,7 +787,7 @@ def ui_cmd(name):
             st["shot_cfg"] = {"every": args.get("every"),
                               "smart": bool(args.get("smart"))}
         shown = {k: v for k, v in args.items() if k != "text"}
-        if cmd not in ("key", "type", "scroll"):     # no log flood
+        if cmd not in ("key", "type", "scroll", "swipe"):     # no log flood
             add_log(st, f"→ {cmd} {json.dumps(shown) if shown else ''}"
                     .strip())
         st["cond"].notify_all()
@@ -1332,6 +1332,13 @@ transform:translate(-50%,-50%)}
    <button onclick="key('backspace')">⌫</button><button onclick="key('up')">⬆ Scroll up</button>
    <button onclick="key('down')">⬇ Scroll down</button><button onclick="key('Notifications')">🔔</button>
   </div>
+  <div class="keys phoneonly" style="display:none">
+   <button onclick="swipe('up')" title="Finger moves up - the page goes down / next">👆 Swipe up</button>
+   <button onclick="swipe('down')" title="Finger moves down - page back up / pull to refresh">👇 Swipe down</button>
+   <button onclick="swipe('left')" title="Finger moves left - next photo / tab">👈 Swipe left</button>
+   <button onclick="swipe('right')" title="Finger moves right - back / previous">👉 Swipe right</button>
+   <span class=muted style="align-self:center">or drag on the ⛶ live picture</span>
+  </div>
   <div class="keys pconly">
    <button onclick="key('enter')">Enter</button><button onclick="key('tab')">Tab</button>
    <button onclick="key('esc')">Esc</button><button onclick="key('backspace')">⌫</button>
@@ -1550,6 +1557,8 @@ setInterval(()=>{if(live)screenLoop();else useStream()},500);
 img.addEventListener('error',()=>{if(streaming){streaming=false;setTimeout(useStream,1000)}});
 // ---------- ⛶ full screen live + remote keyboard / mouse
 let fsOn=false, kbOn=false, mouseOn=false, fsRight=false, mods={}, tbuf='', tTimer=null, home=null;
+const SWIPES={up:[.5,.75,.5,.3],down:[.5,.3,.5,.75],left:[.85,.5,.15,.5],right:[.15,.5,.85,.5]};
+function swipe(d){const v=SWIPES[d];cmd('swipe',{fx:v[0],fy:v[1],fx2:v[2],fy2:v[3],ms:300})}
 function send(c,args){ // fire-and-forget, keeps order on the PC
  return fetch(B+'/cmd',{method:'POST',headers:{'Content-Type':'application/json'},
   body:JSON.stringify(Object.assign({cmd:c},args||{}))}).catch(()=>{})}
@@ -1635,9 +1644,12 @@ img.addEventListener('pointerdown',e=>{if(!fsOn||!mouseOn)return; e.preventDefau
  lpTimer=setTimeout(()=>{if(pd&&!pd.moved){pd.lp=true;const p=pos(pd.e);if(p){ring(pd.e,'#f59e0b');send('click',Object.assign({button:'right'},p))}}},600)});
 img.addEventListener('pointermove',e=>{if(!pd)return; const dy=e.clientY-pd.y;
  if(Math.abs(dy)>12||Math.abs(e.clientX-pd.x)>12){pd.moved=true;clearTimeout(lpTimer)}
+ if(S.android)return;                       // phone: one swipe when the finger lifts
  if(e.pointerType=='touch'&&pd.moved&&Math.abs(dy)>30){const p=pos(pd.e)||{};
   send('scroll',Object.assign({dy:dy>0?3:-3},p));pd.y=e.clientY}});
 img.addEventListener('pointerup',e=>{clearTimeout(lpTimer); if(!pd)return; const d=pd; pd=null;
+ if(S.android&&d.moved&&!d.lp){const a=pos(d.e),b=pos(e);
+  if(a&&b){ring(e,'#a855f7');send('swipe',{fx:a.fx,fy:a.fy,fx2:b.fx,fy2:b.fy,ms:Math.max(150,Math.min(1500,Date.now()-d.t))})}return}
  if(d.moved||d.lp)return; const p=pos(e); if(!p)return; flushType();
  if(fsRight){fsRight=false;document.querySelectorAll('#fskeys button.on:not(.m)').forEach(b=>b.classList.remove('on'));
   ring(e,'#f59e0b');send('click',Object.assign({button:'right'},p));return}
