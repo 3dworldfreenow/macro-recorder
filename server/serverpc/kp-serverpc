@@ -3,7 +3,7 @@
 # /usr/local/sbin/kp-serverpc; the server (user keypresser) may run ONLY this
 # with sudo. Every name is checked; no other commands can be passed in.
 set -u
-VER=1
+VER=2
 APP=/opt/keypresser/serverpc          # Dockerfile, start.sh, kp_linux.py, KeyPresser.py
 ROOT=/opt/keypresser/data/serverpc    # one folder per server PC (Chrome profiles, settings)
 IMG=kp-serverpc
@@ -34,12 +34,14 @@ case "$cmd" in
     docker rm -f "$C" >/dev/null 2>&1
     [ -d "$D" ] && [ ! -L "$D" ] || die "bad folder $D"
     mem=$(grep -E '^KP_MEM=[0-9]+[mg]$' "$D/kp.env" | cut -d= -f2); mem=${mem:-3g}
+    vport=$(grep -E '^KP_VNC_PORT=61[0-9][0-9]$' "$D/kp.env" | cut -d= -f2)
+    pub=(); [ -n "$vport" ] && pub=(-p "127.0.0.1:$vport:6080")
     scr=$(grep -E '^KP_SCREEN=[0-9]+x[0-9]+x24$' "$D/kp.env" | cut -d= -f2)
     docker run -d --name "$C" --restart unless-stopped \
       --user "$uid:$gid" --memory "$mem" --memory-swap "$mem" --cpus 2 \
       --shm-size 1g --pids-limit 1000 --cap-drop ALL \
       --security-opt no-new-privileges \
-      --env-file "$D/kp.env" -e HOME=/data -e KP_SCREEN="${scr:-1366x768x24}" \
+      "${pub[@]}" --env-file "$D/kp.env" -e HOME=/data -e KP_SCREEN="${scr:-1366x768x24}" \
       -v "$APP:/app:ro" -v "$D:/data" \
       --log-opt max-size=5m --log-opt max-file=2 \
       "$IMG" >/dev/null && echo "started $C" ;;

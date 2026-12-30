@@ -1136,10 +1136,36 @@ def spc_profiles(slug):
     return out
 
 
+def spc_vnc(tok):
+    """Give a server PC its own live-view port (6101-6199) + password."""
+    with LOCK:
+        i = PCS[tok]
+        used = {x.get("vnc_port") for t, x in PCS.items() if t != tok}
+        if not i.get("vnc_port") or i["vnc_port"] in used:
+            i["vnc_port"] = next(p for p in range(6101, 6200)
+                                 if p not in used)
+        if not i.get("vnc_pass"):
+            import string
+            a = string.ascii_letters + string.digits
+            i["vnc_pass"] = "".join(secrets.choice(a) for _ in range(8))
+        save_pcs()
+        return dict(i)
+
+
+def spc_vnc_secret():
+    try:
+        with open(os.path.join(SPC_ROOT, "vnc_secret")) as f:
+            return f.read().strip()
+    except OSError:
+        return ""
+
+
 def spc_write_env(slug, tok, url, info):
     d = os.path.join(SPC_ROOT, slug)
     os.makedirs(d, mode=0o700, exist_ok=True)
-    lines = [f"KP_URL={url}", f"KP_TOKEN={tok}",
+    lines = [f"KP_VNC_PORT={info.get('vnc_port', '')}",
+             f"KP_VNC_PASS={info.get('vnc_pass', '')}",
+             f"KP_URL={url}", f"KP_TOKEN={tok}",
              f"KP_MEM={info.get('mem', '3g')}",
              f"KP_SCREEN={info.get('screen', '1366x768x24')}"]
     fd = os.open(os.path.join(d, "kp.env"),
@@ -1152,6 +1178,33 @@ def spc_write_env(slug, tok, url, info):
 @login_required
 def spc_page():
     return render_template_string(SPC_HTML)
+
+
+@app.get("/serverpc/view/<name>")
+@login_required
+def spc_view(name):
+    """🖥 Live browser: the server PC's screen, live (noVNC)."""
+    info = next((i for t, i in spc_list() if i["name"] == name), None)
+    if not info:
+        return "no such server PC", 404
+    sec = spc_vnc_secret()
+    if not sec or not info.get("vnc_port"):
+        return ("Live browser is not set up yet: update the server, then run "
+                "setup-server-pc.sh again and press 🔄 Restart on the "
+                "server PC."), 503
+    port = int(info["vnc_port"])
+    q = urllib.parse.urlencode({
+        "path": f"kpvnc/{port}/websockify", "autoconnect": 1,
+        "reconnect": 1, "resize": "scale", "password": info["vnc_pass"],
+        "show_dot": 1})
+    page = render_template_string(SPC_VIEW_HTML, name=name,
+                                  src=f"/kpvnc/{port}/vnc.html?{q}")
+    r = app.response_class(page)
+    r.headers["Cache-Control"] = "no-store"
+    r.set_cookie("kpvnc", sec, path="/kpvnc", secure=request.is_secure or
+                 request.headers.get("X-Forwarded-Proto") == "https",
+                 httponly=True, samesite="Lax", max_age=12 * 3600)
+    return r
 
 
 @app.get("/ui/serverpc")
@@ -1180,6 +1233,7 @@ def ui_spc():
                     "busy": SPC_BUSY.get(slug, ""),
                     "online": summary(i["name"])["online"],
                     "mem": i.get("mem", "3g"),
+                    "vnc": bool(i.get("vnc_port")) and bool(spc_vnc_secret()),
                     "profiles": spc_profiles(slug)})
     return jsonify(ready=ok, helper=ver if ok else "", why="" if ok else ver,
                    files=have, want=want, info=info, pcs=pcs,
@@ -1234,7 +1288,7 @@ def ui_spc_action(action):
             PCS[tok] = {"name": name, "created": time.time(), "cloud": slug,
                         "url": url}
             save_pcs()
-            info = dict(PCS[tok])
+        info = spc_vnc(tok)
         try:
             spc_write_env(slug, tok, url, info)
         except Exception as e:
@@ -1254,7 +1308,7 @@ def ui_spc_action(action):
             with LOCK:
                 PCS[tok]["mem"] = d["mem"]
                 save_pcs()
-                info = dict(PCS[tok])
+        info = spc_vnc(tok)
         spc_write_env(slug, tok, info.get("url", ""), info)
         SPC_BUSY[slug] = "starting…"
         _spc_bg(slug, lambda: spc_run("start", slug, timeout=1800))
@@ -1269,7 +1323,7 @@ def ui_spc_action(action):
                            "- _ . @ (up to 40)")
         ok, out = spc_run("login", slug, prof, timeout=30)
         return jsonify(ok=ok, msg=out if not ok else
-                       "✔ Chrome opened - log in through ⚡ Live")
+                       "✔ Chrome opened - log in in 🖥 Live browser")
     if action == "remove":
         code = str(d.get("code", ""))
         if not hmac.compare_digest(code.encode(), DELETE_CODE.encode()):
@@ -1287,8 +1341,9 @@ def ui_spc_action(action):
 @app.get("/pc/<name>")
 @login_required
 def pc_page(name):
-    pc_by_name(name)
-    return render_template_string(PC_HTML, name=name)
+    t = pc_by_name(name)
+    return render_template_string(PC_HTML, name=name,
+                                  cloud=bool(PCS[t].get("cloud")))
 
 
 @app.get("/ui/pcs")
@@ -1888,6 +1943,7 @@ transform:translate(-50%,-50%)}
 </style><script src="/ui/runpop.js"></script></head><body>
 <header><a href=/>⬅</a><b>{{name}}</b><span id=badge></span><span style="flex:1"></span>
 <a href="/pc/{{name|urlencode}}/files" style="background:#ffffff1f;padding:8px 11px;border-radius:10px">📝 Files</a>
+{% if cloud %}<a href="/serverpc/view/{{name|urlencode}}" target=_blank style="background:#22c55e;color:#fff;padding:8px 11px;border-radius:10px">🖥 Live browser</a>{% endif %}
 <button id=livebtn onclick=toggleLive()>⚡ Live</button></header><div class=bar></div>
 <main><div class="grid two">
 <div>
@@ -2991,7 +3047,7 @@ pre{background:#0f172a;color:#e2e8f0;padding:10px;border-radius:10px;max-height:
 <div class=bar></div><main>
 <div class=card><b>What it is</b><p class=muted style="margin:6px 0 0">A PC that lives <b>inside this server</b>: real Google Chrome on a
 virtual screen, running the same KeyPresser app as your Windows PCs. It shows up in <b>Your PCs</b> - open it to watch, use ⚡ Live, and run projects.
-Your Windows PC can be off. One Chrome <b>profile per Gmail</b>: make the profile here, then log in yourself through ⚡ Live.</p></div>
+Your Windows PC can be off. One Chrome <b>profile per Gmail</b>: make the profile here, then log in yourself in <b>🖥 Live browser</b> (real live screen: type, click, scroll).</p></div>
 <div class="card k" id=setup></div>
 <div id=list></div>
 <div class="card k"><h2>➕ New server PC</h2>
@@ -3027,7 +3083,8 @@ async function load(){D=await (await fetch('/ui/serverpc')).json();
   return `<div class="card k"><h2>☁ ${esc(p.name)} <small class=${run?'ok':'old'}>${esc(p.busy||(run?'● running':'○ '+(p.status||'stopped').split(' ')[0]))}</small>
    ${p.online?'<small class=ok>· app online</small>':''}</h2>
   <div class=row2 class=muted>${esc((p.status.split('\n')[1]||''))}</div>
-  <div class=row2><a class=btn href="/pc/${encodeURIComponent(p.name)}"><button>👁 Open (watch / ⚡ Live / run)</button></a>
+  <div class=row2>${run?`<a href="/serverpc/view/${encodeURIComponent(p.name)}" target=_blank><button style="background:#22c55e;color:#fff">🖥 Live browser</button></a>`:''}
+   <a class=btn href="/pc/${encodeURIComponent(p.name)}"><button>👁 Open (steps / run)</button></a>
    ${run?`<button onclick="act('stop','${esc(p.name)}')">⏹ Stop</button><button onclick="act('restart','${esc(p.name)}')">🔄 Restart</button>
    <button onclick="act('chrome-off','${esc(p.name)}')">✖ Close Chrome</button>`:`<button onclick="act('start','${esc(p.name)}')">▶ Start</button>`}
    <button onclick="mem('${esc(p.name)}','${esc(p.mem)}')">🧠 ${esc(p.mem)}</button>
@@ -3038,6 +3095,17 @@ async function load(){D=await (await fetch('/ui/serverpc')).json();
 }
 load();setInterval(()=>{if(!document.hidden)load()},8000);
 </script></body></html>"""
+
+
+SPC_VIEW_HTML = r"""<!doctype html><html><head><meta name=viewport
+content="width=device-width,initial-scale=1"><title>🖥 {{name}} - live</title>
+<style>html,body{margin:0;height:100%;background:#0f172a;font-family:system-ui,sans-serif}
+.top{display:flex;gap:8px;align-items:center;padding:5px 10px;background:#312e81;color:#fff;font-size:14px}
+.top a{color:#fff;text-decoration:none;background:#ffffff26;padding:4px 10px;border-radius:8px}
+iframe{border:0;width:100%;height:calc(100% - 36px);display:block}</style></head><body>
+<div class=top><b>🖥 {{name}}</b><span style="opacity:.8">live browser on the server · click inside, then type</span>
+<span style="flex:1"></span><a href="/pc/{{name|urlencode}}">⌨ Steps / run</a><a href="/serverpc">☁ Server PC</a></div>
+<iframe src="{{src}}" allow="clipboard-read; clipboard-write"></iframe></body></html>"""
 
 
 UPDATES_HTML = r"""<!doctype html><html><head><meta name=viewport

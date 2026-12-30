@@ -81,6 +81,18 @@ p = d["pcs"][0]
 assert p["profiles"] == ["gmail-deepak"] and p["status"].startswith(
     "running"), p
 
+env = open(os.path.join(S.SPC_ROOT, "cloud-1", "kp.env")).read()
+assert "KP_VNC_PORT=6101" in env and len(
+    env.split("KP_VNC_PASS=")[1].split()[0]) == 8, env
+assert c.get("/serverpc/view/Cloud 1").status_code == 503   # no secret yet
+open(os.path.join(S.SPC_ROOT, "vnc_secret"), "w").write("abc123")
+v = c.get("/serverpc/view/Cloud 1")
+assert v.status_code == 200 and "kpvnc=abc123" in v.headers["Set-Cookie"]
+assert "Path=/kpvnc" in v.headers["Set-Cookie"]
+assert "/kpvnc/6101/vnc.html?path=kpvnc%2F6101%2Fwebsockify" in v.data.decode()
+assert "🖥 Live browser" in c.get("/pc/Cloud 1").data.decode()
+c2 = S.app.test_client()
+assert c2.get("/serverpc/view/Cloud 1").status_code in (302, 401)
 r = c.post("/ui/serverpc/login", json={"name": "Cloud 1",
                                        "profile": "gmail-deepak"}).get_json()
 assert r["ok"], r

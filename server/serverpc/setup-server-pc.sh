@@ -61,8 +61,55 @@ mkdir -p /opt/keypresser/data/serverpc
 chown "$SVC_USER:" /opt/keypresser/data/serverpc
 chmod 700 /opt/keypresser/data/serverpc
 
+say "4b Live browser through Apache (only for people logged in to the website)"
+SEC_FILE=/opt/keypresser/data/serverpc/vnc_secret
+[ -s "$SEC_FILE" ] || head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n' > "$SEC_FILE"
+chown "$SVC_USER:" "$SEC_FILE"; chmod 600 "$SEC_FILE"
+SEC=$(cat "$SEC_FILE")
+if [ -d /etc/httpd/conf.d ]; then
+  INC=/etc/httpd/conf.d/kp-vnc.inc
+  cat > "$INC" <<EOF2
+# KeyPresser ☁ Server PC live browser (made by setup-server-pc.sh)
+ProxyPass /kpvnc/ !
+RewriteEngine On
+RewriteCond %{HTTP_COOKIE} !(^|;\s*)kpvnc=$SEC(;|\$)
+RewriteRule ^/kpvnc/ - [F,L]
+RewriteCond %{HTTP:Upgrade} websocket [NC]
+RewriteRule ^/kpvnc/(61[0-9][0-9])/(.*)\$ ws://127.0.0.1:\$1/\$2 [P,L]
+RewriteRule ^/kpvnc/(61[0-9][0-9])/(.*)\$ http://127.0.0.1:\$1/\$2 [P,L]
+EOF2
+  chmod 600 "$INC"
+  httpd -M 2>/dev/null | grep -q proxy_wstunnel || \
+    echo "LoadModule proxy_wstunnel_module modules/mod_proxy_wstunnel.so" > /etc/httpd/conf.modules.d/01-kp-wstunnel.conf
+  for f in $(grep -l '127.0.0.1:5055' /etc/httpd/conf.d/*.conf 2>/dev/null); do
+    grep -q 'kp-vnc.inc' "$f" && continue
+    cp -p "$f" "$f.kpbak"
+    # put the include before the first "ProxyPass / ..." line of each site
+    awk -v inc="    Include $INC" '!done && /^[[:space:]]*ProxyPass[[:space:]]+\/[[:space:]]/ {print inc; done=1} {print}' "$f.kpbak" > "$f"
+    echo "added live browser to $f"
+  done
+  if apachectl configtest 2>&1 | grep -q 'Syntax OK'; then
+    systemctl reload httpd && echo "Apache reloaded"
+    rm -f /etc/httpd/conf.d/*.conf.kpbak
+    grep -lq 'kp-vnc.inc' /etc/httpd/conf.d/*.conf || \
+      echo "NOTE: no 'ProxyPass / http://127.0.0.1:5055/' line found - send the site's Apache file to get the live browser added"
+  else
+    echo "Apache config test failed - putting the old files back:"
+    apachectl configtest 2>&1 | tail -n 5
+    for f in /etc/httpd/conf.d/*.conf.kpbak; do [ -f "$f" ] && mv -f "$f" "${f%.kpbak}"; done
+  fi
+else
+  echo "No Apache (httpd) found - add the /kpvnc/ proxy by hand."
+fi
+
 say "5/5 Building the browser box (Ubuntu + Chrome, first time 5-10 min)"
 /usr/local/sbin/kp-serverpc build
+# start the server PCs again with the new box (and live browser port)
+for d in /opt/keypresser/data/serverpc/*/; do
+  n=$(basename "$d"); [ -f "$d/kp.env" ] || continue
+  grep -q '^KP_VNC_PORT=61' "$d/kp.env" || continue
+  /usr/local/sbin/kp-serverpc start "$n" || true
+done
 
 echo
 systemctl restart keypresser 2>/dev/null || true

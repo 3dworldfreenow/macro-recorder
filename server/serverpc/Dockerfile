@@ -5,7 +5,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
       python3 python3-pip python3-tk python3-xlib python3-evdev python3-six xvfb x11-utils x11-xserver-utils \
       fluxbox xclip xdotool tesseract-ocr tesseract-ocr-eng tesseract-ocr-hin \
       fonts-noto-core fonts-noto-color-emoji fonts-dejavu wget ca-certificates \
-      gnupg tzdata dbus-x11 \
+      gnupg tzdata dbus-x11 x11vnc novnc python3-websockify \
  && wget -q -O /tmp/chrome.deb https://dl.google.com/linux/direct/google-chrome-stable_current_amd64.deb \
  && apt-get install -y /tmp/chrome.deb && rm -f /tmp/chrome.deb \
  && rm -rf /var/lib/apt/lists/*
