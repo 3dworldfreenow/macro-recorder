@@ -3,7 +3,8 @@
 export DISPLAY=:99 HOME=/data
 rm -f /tmp/.X99-lock
 Xvfb :99 -screen 0 "${KP_SCREEN:-1366x768x24}" -nolisten tcp -ac &
-for i in $(seq 1 50); do xdpyinfo -display :99 >/dev/null 2>&1 && break; sleep 0.1; done
+for i in $(seq 1 100); do xdpyinfo -display :99 >/dev/null 2>&1 && break; sleep 0.1; done
+xdpyinfo -display :99 >/dev/null 2>&1 && echo "screen :99 ready" || echo "✖ virtual screen did not start"
 fluxbox >/dev/null 2>&1 &
 xsetroot -solid "#334155" 2>/dev/null
 # 🖥 Live browser: VNC on the virtual screen -> noVNC web page on port 6080
@@ -13,6 +14,14 @@ if [ -n "${KP_VNC_PASS:-}" ]; then
       -rfbauth /data/.vnc/pass -noxdamage -quiet -nopw >/dev/null 2>&1; sleep 1; done) &
   (while true; do websockify --web /usr/share/novnc 6080 127.0.0.1:5900 >/dev/null 2>&1; sleep 1; done) &
 fi
-cp -f /app/KeyPresser.py /app/kp_linux.py /data/
 cd /data
-exec python3 kp_linux.py
+# keep the box (screen + live browser) up even if the app stops;
+# the app's errors go to the log (📄 Log) and /data/app.log
+while true; do
+  cp -f /app/KeyPresser.py /app/kp_linux.py /data/
+  echo "=== app start $(date)" | tee -a /data/app.log
+  python3 -u kp_linux.py 2>&1 | grep --line-buffered -v 'dbus\|ERROR:.*component' | tee -a /data/app.log
+  tail -c 200000 /data/app.log > /data/app.log.tmp && mv -f /data/app.log.tmp /data/app.log
+  echo "=== app stopped - starting again in 10 s"
+  sleep 10
+done

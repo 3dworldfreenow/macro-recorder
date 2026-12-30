@@ -9,6 +9,6 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
  && wget -q -O /tmp/chrome.deb https://dl.google.com/linux/direct/google-chrome-stable_current_amd64.deb \
  && apt-get install -y /tmp/chrome.deb && rm -f /tmp/chrome.deb \
  && rm -rf /var/lib/apt/lists/*
-RUN mkdir -p /data && chmod 777 /data && pip3 install --no-cache-dir --no-deps pynput && pip3 install --no-cache-dir pillow numpy opencv-python-headless pytesseract && python3 -c "import PIL, cv2, numpy, pytesseract, evdev, Xlib"
+RUN mkdir -p /data /tmp/.X11-unix && chmod 777 /data && chmod 1777 /tmp/.X11-unix && pip3 install --no-cache-dir --no-deps pynput && pip3 install --no-cache-dir pillow numpy opencv-python-headless pytesseract && python3 -c "import PIL, cv2, numpy, pytesseract, evdev, Xlib"
 WORKDIR /data
 CMD ["bash", "/app/start.sh"]
