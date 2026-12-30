@@ -42,7 +42,7 @@ ONLINE_SECS = 45      # no heartbeat for this long = offline
 APP_CMDS = {"start", "stop", "pause", "resume", "restart_project",
             "open_project", "restart_app", "skip_step", "goto_step",
             "next_loop", "set_var", "shot", "get_terms", "update_app",
-            "check_update", "get_file", "put_file", "steppics", "run_step", "start_later", "cancel_later"}
+            "check_update", "get_file", "put_file", "steppics", "run_step", "start_later", "cancel_later", "airplane", "wake"}
 KEY_CMDS = {"key", "type", "click", "scroll", "swipe"}          # need "allow remote keyboard"
 
 app = Flask(__name__)
@@ -1339,6 +1339,10 @@ transform:translate(-50%,-50%)}
    <button onclick="swipe('right')" title="Finger moves right - back / previous">👉 Swipe right</button>
    <span class=muted style="align-self:center">or drag on the ⛶ live picture</span>
   </div>
+  <div class="keys phoneonly" style="display:none">
+   <button onclick="airplane()" title="Airplane mode on for some seconds, then off again - the phone does it alone">✈ Airplane mode…</button>
+   <button onclick="cmd('wake')" title="Turn the phone screen on">☀ Wake screen</button>
+  </div>
   <div class="keys pconly">
    <button onclick="key('enter')">Enter</button><button onclick="key('tab')">Tab</button>
    <button onclick="key('esc')">Esc</button><button onclick="key('backspace')">⌫</button>
@@ -1558,6 +1562,8 @@ img.addEventListener('error',()=>{if(streaming){streaming=false;setTimeout(useSt
 // ---------- ⛶ full screen live + remote keyboard / mouse
 let fsOn=false, kbOn=false, mouseOn=false, fsRight=false, mods={}, tbuf='', tTimer=null, home=null;
 const SWIPES={up:[.5,.75,.5,.3],down:[.5,.3,.5,.75],left:[.85,.5,.15,.5],right:[.15,.5,.85,.5]};
+function airplane(){const v=prompt('✈ Airplane mode on for how many seconds?\\n\\nThe phone goes offline, then turns it off again by itself. A run that is going pauses and goes on when the internet is back.','20');
+ const n=parseFloat(v);if(!(n>0))return;cmd('airplane',{secs:Math.min(600,n),resume:true})}
 function swipe(d){const v=SWIPES[d];cmd('swipe',{fx:v[0],fy:v[1],fx2:v[2],fy2:v[3],ms:300})}
 function send(c,args){ // fire-and-forget, keeps order on the PC
  return fetch(B+'/cmd',{method:'POST',headers:{'Content-Type':'application/json'},
@@ -2118,6 +2124,9 @@ function desc(st){const t=st.type,br=()=>' → ✔ '+actT(st,true)+' / ✖ '+act
  else if(t=='key')d='⌨ '+(st.key||'');
  else if(t=='link'){d='🔗 '+(st.url||'');if(/mail\.google\.com/.test(st.url||'')){const g=gParse(st.url);d='✉ Gmail u/'+g.acc+' · '+(gQuery(g)||'inbox')}
    if(st.browser)d+='  ('+st.browser+(st.profile_name?' · '+st.profile_name:'')+')'}
+ else if(t=='airplane')return '✈ Airplane mode on '+fmt(st.secs||20)+' s, then off · wait for internet up to '+fmt(st.wait_net||60)+' s';
+ else if(t=='swipe')d=`👉 Swipe (${st.x}, ${st.y}) → (${st.x2}, ${st.y2})`;
+ else if(t=='app')d='📱 Open app '+(st.app_label||st.pkg||'');
  else if(t=='wait')return '⏱ Wait '+fmt(st.amin||0)+(+st.amax!=+st.amin?'–'+fmt(st.amax):'')+' s';
  else if(t=='read')return `🔍 Read ${st.mmode||'contains'} `+(st.mmode=='number'?(st.op||'=')+' '+fmt(st.num||0):'“'+(st.pattern||'')+'”')+br()+(st.save_as?' · 📥 '+st.save_as:'');
  else if(t=='find'){const ch=+(st.chance==null?100:st.chance);let w=st.which||'first';if(w=='number')w='#'+(st.n||1);if(w=='next to word')w='next to “'+(st.near||'')+'”';

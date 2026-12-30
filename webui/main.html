@@ -30,6 +30,7 @@ background:linear-gradient(90deg,#4f46e5,#7c3aed,#db2777,#f97316)}
 header .logo{font-weight:800;font-size:18px;letter-spacing:.2px;margin-right:4px}
 .hbtn{background:#ffffff1f;color:#fff;padding:8px 12px}
 html.android #modeseg,html.android .btn-rec,html.android #updbtn{display:none!important}
+.andonly{display:none!important}html.android .andonly{display:inline-flex!important}
 .schedchip{display:flex;align-items:center;gap:10px;background:#1e1b4b;color:#fff;border-radius:14px;padding:8px 12px;font-size:15px}
 .schedchip span{color:#a5b4fc;font-size:12px}.schedchip .mini{background:#b91c1c;color:#fff}
 #accbar{display:none;background:#fff7ed;color:#9a3412;border:1px solid #fed7aa;border-radius:12px;padding:10px 12px;margin:8px 10px 0;font-size:14px}
@@ -232,6 +233,7 @@ html.android .step.sel .acts{grid-column:1/-1;justify-content:flex-end}
   <button class="hbtn hpause" id="hpause" onclick="cmd('pause')" style="display:none" title="Pause / Resume">⏸</button>
   <span class="grow"></span>
   <button class="hbtn" onclick="laterDlg()" title="Start later (timer)">⏰</button>
+  <button class="hbtn andonly" onclick="airDlg()" title="Airplane mode on for a while, then off">✈</button>
   <button class="hbtn" onclick="varsDlg()">🏷 Vars</button>
   <button class="hbtn" onclick="scriptDlg()" title="Steps as text">📝</button>
   <button class="hbtn cloud" id="cloud" onclick="connectDlg()">☁</button>
@@ -343,6 +345,8 @@ function updDlg(){const u=S.update||{};
 function seqDlg(){const L=(S.seqs||[]).map((q,i)=>`<div class="row" style="gap:6px;margin:6px 0"><input class="in w" id="sqn${i}" value="${esc(q.name)}">
   <button class="mini" onclick="cmd('seq_rename',{i:${i},name:$('sqn${i}').value})">✔</button><button class="mini" onclick="if(confirm('Delete this sequence and its steps?'))cmd('seq_delete',{i:${i}}).then(()=>{closeDlg();seqDlg()})">🗑</button></div>`).join('');
  dlg('📂 Sequences',L,`<button class="ok" onclick="closeDlg()">Done</button>`)}
+function airDlg(){const v=prompt('✈ Airplane mode on for how many seconds?\nThen it goes off again. If a run is going, it pauses and goes on when the internet is back.','20');
+ const n=parseFloat(v);if(!(n>0))return;cmd('airplane',{secs:Math.min(600,n),resume:true})}
 function laterDlg(){if(S.running)return toast('Stop KeyPresser first');
  const q=[['15 min',{minutes:15}],['30 min',{minutes:30}],['1 hour',{hours:1}],['2 hours',{hours:2}]];
  dlg('⏰ Start later',`<div class="hint" style="color:var(--mute)">Starts the open sequence on its own - a countdown shows on the screen.</div>
@@ -465,13 +469,14 @@ async function job(kind,args){
 }
 const TYPES=ANDROID?[['click','👆 Tap'],['swipe','👉 Swipe'],['key','⌨ Key / Back'],['app','📱 Open app'],['link','🔗 Link'],['wait','⏱ Wait'],['read','🔍 Read'],
  ['paste','📋 Type / paste'],['group','🗂 Group'],['find','🎯 Find & tap'],['count','🔢 Count'],['set','🧮 Set var'],
- ['if','🔀 If var'],['ai','🤖 AI reply']]:[['click','🖱 Click'],['key','⌨ Key'],['link','🔗 Link'],['wait','⏱ Wait'],['read','🔍 Read'],
+ ['if','🔀 If var'],['ai','🤖 AI reply'],['airplane','✈ Airplane']]:[['click','🖱 Click'],['key','⌨ Key'],['link','🔗 Link'],['wait','⏱ Wait'],['read','🔍 Read'],
  ['paste','📋 Paste'],['group','🗂 Group'],['find','🎯 Find'],['count','🔢 Count'],['set','🧮 Set var'],
  ['if','🔀 If var'],['ai','🤖 AI reply']];
 function DEF(t,M){return ({
  click:{x:0,y:0,button:'Left',times:1,tmin:0.5,tmax:1,amin:0,amax:2},
  key:{key:ANDROID?'Back':'Right Arrow (next)',times:1,tmin:0.5,tmax:1,amin:0,amax:2},
  swipe:{x:540,y:1500,x2:540,y2:600,ms:300,times:1,tmin:0.5,tmax:1,amin:0,amax:1},
+ airplane:{secs:20,wait_net:60,on_no:'Continue',amin:1,amax:2},
  app:{pkg:'',app_label:'',amin:2,amax:3},
  link:{url:'',browser:'',profile_dir:'',profile_name:'',maximize:true,new_window:false,private:false,amin:3,amax:5},
  wait:{amin:2,amax:2},
@@ -539,6 +544,9 @@ const PANELS={
  swipe:id=>sec('👉 Swipe',`<div class="f"><button class="btn-add mini" onclick="pickInto(${id},'x','y')">📍 Pick the start</button><button class="btn-add mini" onclick="pickInto(${id},'x2','y2')">📍 Pick the end</button></div>`
    +F('From X / Y',num(id,'x')+num(id,'y'))+F('To X / Y',num(id,'x2')+num(id,'y2'))+F('Time (ms)',num(id,'ms'))
    +`<div class="chips">${[['⬆ Up',540,1500,540,600],['⬇ Down',540,600,540,1500],['⬅ Left',900,1200,150,1200],['➡ Right',150,1200,900,1200]].map(([t,a,b,c,d])=>`<button class="chip mini" onclick='Object.assign(EDS[${id}].E,{x:${a},y:${b},x2:${c},y2:${d}});EDS[${id}].dirty=true;R(${id})'>${t}</button>`).join('')}</div>`)+timesUI(id),
+ airplane:id=>sec('✈ Airplane mode on, then off again',F('Turn on for',num(id,'secs')+' s')+F('Then wait for internet up to',num(id,'wait_net')+' s')
+   +`<div class="hint">The phone pulls down Quick Settings and taps the ✈ tile, waits, taps it again. The screen must be on and unlocked. The server connection drops meanwhile - that is normal.</div>`
+   +F('If the internet is not back',chips(id,'on_no',[['Continue','Go on'],['Stop','Stop']]))),
  app:id=>{const E=EDS[id].E,M=META;return sec('📱 Which app',`<select class="sl" style="width:100%" onchange='const o=this.options[this.selectedIndex];V(${id},"pkg",this.value);V(${id},"app_label",o.text);R(${id})'>
    <option value="">(choose an app)</option>${(M.apps||[]).map(([p,l])=>`<option value="${esc(p)}" ${E.pkg==p?'selected':''}>${esc(l)}</option>`).join('')}</select>`)},
  key:id=>{const E=EDS[id].E,M=META;const custom=!M.keys.includes(E.key);
