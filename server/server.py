@@ -1986,6 +1986,9 @@ transform:translate(-50%,-50%)}
    <option value=1 selected>every 1 s</option><option value=2>every 2 s</option>
    <option value=5>every 5 s</option><option value=0>only when it changes</option></select>
   <button onclick="hdNow()" title="One sharp, full-size picture">📸 Now</button>
+  <button id=gridbtn onclick="gridToggle()" title="Lines over the screen to see where things are">▦ Grid</button>
+  <select id=gridsel onchange="gridSet(this.value)" title="Grid size"><option value=5>5×5</option><option value=10 selected>10×10</option>
+   <option value=20>20×20</option><option value=c>✏ other…</option></select>
   <button class=main onclick="fsOpen()">⛶ Full screen</button></div><br>
   <img id=screen alt="No picture yet - turn on ⚡ Live or tap 📸 Now">
   <div id=hdbar style="display:none;margin-top:6px;background:#eef2ff;border-radius:10px;padding:6px 10px;font-size:13px" class=row>
@@ -2088,6 +2091,7 @@ transform:translate(-50%,-50%)}
  <button id=fskb onclick="fsKb()">⌨ <span class=lbl>Keyboard: </span><i>OFF</i></button>
  <button id=fsmouse onclick="fsMouse()">🖱 <span class=lbl>Mouse: </span><i>OFF</i></button>
  <button onclick="fsKeysBar()">🔣<span class=lbl> Keys</span></button>
+ <button id=fsgrid onclick="gridToggle()">▦<span class=lbl> Grid</span></button>
  <button onclick="fsPhoneKb()" title="Phone / tablet keyboard">📱<span class=lbl> Type</span></button>
  <select id=fsevery onchange="every_set(this.value)" style="padding:5px;border-radius:8px;min-width:74px;flex:0 0 auto">
   <option value=s0.0334>🧩 30/s</option><option value=s0.0667>🧩 15/s</option><option value=s0.1>🧩 10/s</option>
@@ -2426,6 +2430,43 @@ async function guestDel(id){if(!confirm('Delete this guest link? It stops workin
  await fetch('/ui/guest/'+id,{method:'DELETE'});guestList()}
 setInterval(()=>{if(document.getElementById('gbg').style.display=='flex')guestList()},5000);
 paint(); tick(); setInterval(tick,1000);
+
+/* ▦ Grid over the screen picture (only on this page; not sent to the PC) */
+const GR={on:false,c:10,r:10,cv:null,last:''};
+try{const g=JSON.parse(localStorage.getItem('kp_grid')||'null');if(g){GR.on=!!g.on;GR.c=g.c||10;GR.r=g.r||10}}catch(e){}
+function gridSave(){try{localStorage.setItem('kp_grid',JSON.stringify({on:GR.on,c:GR.c,r:GR.r}))}catch(e){}}
+function gridUi(){const t=GR.on?'on':'';['gridbtn','fsgrid'].forEach(i=>{const b=document.getElementById(i);if(b)b.classList.toggle('on',GR.on)});
+ const b=document.getElementById('gridbtn');if(b){b.textContent=GR.on?'▦ Grid '+GR.c+'×'+GR.r:'▦ Grid';b.style.background=GR.on?'#16a34a':'';b.style.color=GR.on?'#fff':''}
+ const sel=document.getElementById('gridsel');if(sel){const v=GR.c==GR.r&&[5,10,20].includes(GR.c)?String(GR.c):'';
+  if(!v){let o=sel.querySelector('option[data-x]');if(!o){o=document.createElement('option');o.dataset.x=1;sel.insertBefore(o,sel.lastChild)}
+   o.value='x';o.textContent=GR.c+'×'+GR.r;sel.value='x'}else sel.value=v}}
+function gridToggle(){GR.on=!GR.on;gridSave();gridUi();GR.last=''}
+function gridSet(v){if(v=='c'){const a=prompt('Grid: columns × rows (e.g. 10x10, 6x12)',GR.c+'x'+GR.r);
+  const m=a&&a.match(/^\\s*(\\d+)\\s*[x×*, ]\\s*(\\d+)\\s*$/);if(m){GR.c=Math.min(60,Math.max(1,+m[1]));GR.r=Math.min(60,Math.max(1,+m[2]))}}
+ else if(v!='x'){GR.c=GR.r=+v}
+ GR.on=true;gridSave();gridUi();GR.last=''}
+function gridDraw(){requestAnimationFrame(gridDraw);
+ const im=document.getElementById('screen');if(!GR.cv){GR.cv=document.createElement('canvas');
+  GR.cv.style.cssText='position:fixed;pointer-events:none;z-index:2147483000;left:0;top:0';document.body.appendChild(GR.cv)}
+ const cv=GR.cv;if(!GR.on||!im||!im.naturalWidth||!im.offsetParent&&getComputedStyle(im).position!='fixed'){if(cv.style.display!='none')cv.style.display='none';GR.last='';return}
+ const R=im.getBoundingClientRect();if(R.width<4||R.height<4){cv.style.display='none';return}
+ // the picture inside the box (object-fit: contain)
+ const k=Math.min(R.width/im.naturalWidth,R.height/im.naturalHeight),w=im.naturalWidth*k,h=im.naturalHeight*k;
+ const x=R.left+(R.width-w)/2,y=R.top+(R.height-h)/2,key=[x,y,w,h,GR.c,GR.r].map(Math.round).join(',');
+ if(key==GR.last)return;GR.last=key;
+ const d=window.devicePixelRatio||1;cv.style.display='block';cv.style.left=x+'px';cv.style.top=y+'px';
+ cv.style.width=w+'px';cv.style.height=h+'px';cv.width=Math.round(w*d);cv.height=Math.round(h*d);
+ const g=cv.getContext('2d');g.setTransform(d,0,0,d,0,0);g.clearRect(0,0,w,h);
+ const cw=w/GR.c,ch=h/GR.r;g.lineWidth=1;
+ for(let i=1;i<GR.c;i++){const X=Math.round(i*cw)+.5;g.strokeStyle='rgba(0,0,0,.45)';g.beginPath();g.moveTo(X+1,0);g.lineTo(X+1,h);g.stroke();
+  g.strokeStyle='rgba(255,64,64,.85)';g.beginPath();g.moveTo(X,0);g.lineTo(X,h);g.stroke()}
+ for(let j=1;j<GR.r;j++){const Y=Math.round(j*ch)+.5;g.strokeStyle='rgba(0,0,0,.45)';g.beginPath();g.moveTo(0,Y+1);g.lineTo(w,Y+1);g.stroke();
+  g.strokeStyle='rgba(255,64,64,.85)';g.beginPath();g.moveTo(0,Y);g.lineTo(w,Y);g.stroke()}
+ const fz=Math.max(9,Math.min(13,Math.min(cw,ch)/3));g.font='bold '+fz+'px sans-serif';g.textBaseline='top';
+ const lab=(t,X,Y)=>{const m=g.measureText(t).width;g.fillStyle='rgba(0,0,0,.6)';g.fillRect(X,Y,m+6,fz+4);g.fillStyle='#fff';g.fillText(t,X+3,Y+2)};
+ if(cw>=14)for(let i=0;i<GR.c;i++)lab(String(i+1),i*cw+2,2);
+ if(ch>=14)for(let j=0;j<GR.r;j++)lab(j<26?String.fromCharCode(65+j):String(j+1),2,j*ch+2+(j?0:fz+6))}
+gridUi();requestAnimationFrame(gridDraw);
 </script></body></html>"""
 
 
