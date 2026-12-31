@@ -1943,7 +1943,7 @@ background:#0f172aee;color:#e2e8f0;font-size:13px;transition:opacity .3s}
 color:#fff;font-size:13px;cursor:pointer}#fsbar button.on{background:#16a34a}
 #fsbar .kb{background:#475569}#fswrap{flex:1;display:flex;align-items:center;
 justify-content:center;overflow:hidden;position:relative;touch-action:none}
-#fs #screen{max-width:100%;max-height:100%;width:auto;border-radius:0;
+#fs #screen{max-width:100%!important;max-height:100%!important;width:auto!important;margin:0!important;border-radius:0;
 object-fit:contain;min-height:0}#fs #screen.click{cursor:default}
 #fskeys{display:none;flex-wrap:wrap;gap:4px;padding:4px 6px;background:#0f172aee}
 #fskeys.on{display:flex}#fskeys button{padding:9px 12px;border-radius:8px;border:0;
@@ -1986,6 +1986,9 @@ transform:translate(-50%,-50%)}
    <option value=1 selected>every 1 s</option><option value=2>every 2 s</option>
    <option value=5>every 5 s</option><option value=0>only when it changes</option></select>
   <button onclick="hdNow()" title="One sharp, full-size picture">📸 Now</button>
+  <select id=viewsel onchange="viewSet(this.value)" title="How big the screen picture shows here">
+   <option value=fit>🔍 Fit window</option><option value=phone>📱 Phone size</option><option value=s>Small</option>
+   <option value=m>Medium</option><option value=full>Full width</option></select>
   <button id=gridbtn onclick="gridToggle()" title="Lines over the screen to see where things are">▦ Grid</button>
   <select id=gridsel onchange="gridSet(this.value)" title="Grid size"><option value=5>5×5</option><option value=10 selected>10×10</option>
    <option value=20>20×20</option><option value=c>✏ other…</option></select>
@@ -2467,6 +2470,18 @@ function gridDraw(){requestAnimationFrame(gridDraw);
  if(cw>=14)for(let i=0;i<GR.c;i++)lab(String(i+1),i*cw+2,2);
  if(ch>=14)for(let j=0;j<GR.r;j++)lab(j<26?String.fromCharCode(65+j):String(j+1),2,j*ch+2+(j?0:fz+6))}
 gridUi();requestAnimationFrame(gridDraw);
+
+/* 🔍 how big the screen picture shows on this page (per device, this browser) */
+const VK='kp_view_'+{{ name|tojson }};
+function viewSet(v){const im=document.getElementById('screen');if(!im)return;
+ try{localStorage.setItem(VK,v)}catch(e){}
+ const W={phone:'412px',s:'300px',m:'520px'};
+ im.style.margin='0 auto';im.style.objectFit='contain';
+ if(v=='full'){im.style.width='100%';im.style.maxWidth='';im.style.maxHeight=''}
+ else if(v=='fit'){im.style.width='auto';im.style.maxWidth='100%';im.style.maxHeight='calc(100vh - 150px)'}
+ else{im.style.width=W[v]||'auto';im.style.maxWidth='100%';im.style.maxHeight=''}
+ const sel=document.getElementById('viewsel');if(sel)sel.value=v;GR.last=''}
+(()=>{let v='';try{v=localStorage.getItem(VK)||''}catch(e){}viewSet(v||'fit')})();
 </script></body></html>"""
 
 
