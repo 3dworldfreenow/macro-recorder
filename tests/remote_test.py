@@ -331,6 +331,63 @@ cmd("stop")
 time.sleep(2.5)
 wait_for(lambda: state()["state"] == "stopped", 20, "stopped")
 
+print("5e) 🚀 fast live screen (WebRTC) from the real exe")
+
+
+def fast_screen_check():
+    import asyncio
+    from aiortc import RTCPeerConnection, RTCSessionDescription
+
+    async def go():
+        pc = RTCPeerConnection()
+        pc.addTransceiver("video", direction="recvonly")
+        got = {}
+
+        @pc.on("track")
+        def on_track(tr):
+            got["track"] = tr
+        await pc.setLocalDescription(await pc.createOffer())
+        r = ui("POST", "/ui/cam/PC-1/start", {"src": "screen", "q": "mid"})
+        sid = r["sid"]
+        ui("POST", f"/ui/cam/{sid}/send", {"type": "offer",
+                                           "sdp": pc.localDescription.sdp})
+        after, end = 0, time.time() + 40
+        while time.time() < end and not pc.remoteDescription:
+            m = await asyncio.get_running_loop().run_in_executor(
+                None, lambda: ui("GET", f"/ui/cam/{sid}/recv?after={after}"
+                                 "&wait=10"))
+            after = m.get("n", after)
+            for x in m.get("msgs", []):
+                if x.get("type") == "answer":
+                    await pc.setRemoteDescription(
+                        RTCSessionDescription(x["sdp"], "answer"))
+                elif x.get("type") == "state" and x.get("err"):
+                    raise RuntimeError(x["err"])
+        if not pc.remoteDescription:
+            raise RuntimeError("no answer from the PC")
+        t0 = time.time()
+        while "track" not in got and time.time() - t0 < 20:
+            await asyncio.sleep(0.2)
+        n, t0, size = 0, time.time(), None
+        while n < 20 and time.time() - t0 < 30:
+            f = await asyncio.wait_for(got["track"].recv(), 15)
+            size = (f.width, f.height)
+            n += 1
+        secs = time.time() - t0
+        ui("POST", f"/ui/cam/{sid}/stop", {})
+        await pc.close()
+        return n, secs, size
+    return asyncio.run(go())
+
+
+try:
+    n, secs, size = fast_screen_check()
+except Exception as e:
+    n, secs, size = 0, 0, str(e)
+check(n >= 20, f"🚀 live video frames from the exe: {n} in {secs:.1f} s, "
+      f"{size}")
+check(n / max(secs, 0.1) >= 5, f"…at {n / max(secs, 0.1):.0f} frames/s")
+
 # back to how the next checks expect it: the sequence running (window hidden)
 cmd("start")
 wait_for(lambda: state()["state"] == "running", 20, "running again")

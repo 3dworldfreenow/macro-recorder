@@ -1465,6 +1465,8 @@ def ui_cam_start(name):
     opts = {"cam": "front" if d.get("cam") == "front" else "back",
             "q": d.get("q") if d.get("q") in ("low", "mid", "high") else "mid",
             "mic": d.get("mic", True) is not False}
+    if d.get("src") == "screen":           # 🚀 fast live screen (PC)
+        opts = {"src": "screen", "q": opts["q"]}
     sid = secrets.token_urlsafe(16)
     ice = ice_servers()
     with CAM_COND:
@@ -1482,8 +1484,11 @@ def ui_cam_start(name):
         st["queue"].append({"id": cid, "cmd": "cam_start", "sid": sid,
                             "ice": ice, **opts})
         st["quick_until"] = max(st.get("quick_until", 0), time.time() + 60)
-        add_log(st, f"→ 📷 live camera ({opts['cam']}, {opts['q']}"
-                    f"{', sound' if opts['mic'] else ''})")
+        if opts.get("src") == "screen":
+            add_log(st, f"→ 🚀 fast live screen ({opts['q']})")
+        else:
+            add_log(st, f"→ 📷 live camera ({opts['cam']}, {opts['q']}"
+                        f"{', sound' if opts['mic'] else ''})")
         st["cond"].notify_all()
     return jsonify(sid=sid, ice=ice, id=cid,
                    relay=bool(turn_conf().get("secret")))
@@ -2191,6 +2196,8 @@ transform:translate(-50%,-50%)}
   <select id=viewsel onchange="viewSet(this.value)" title="How big the screen picture shows here">
    <option value=fit>🔍 Fit window</option><option value=phone>📱 Phone size</option><option value=s>Small</option>
    <option value=m>Medium</option><option value=full>Full width</option></select>
+  {% if not phone %}<button id=fastbtn onclick="fastToggle()" title="Fast live screen: smooth video straight from the PC (nothing is recorded)">🚀 Fast</button>
+  <select id=fastq onchange="if(FV.sid)fvSend({type:'ctl',q:this.value})" title="Fast video quality"><option value=low>Low</option><option value=mid selected>Normal</option><option value=high>Sharp</option></select>{% endif %}
   <button id=gridbtn onclick="gridToggle()" title="Lines over the screen to see where things are">▦ Grid</button>
   <select id=gridsel onchange="gridSet(this.value)" title="Grid size"><option value=5>5×5</option><option value=10 selected>10×10</option>
    <option value=20>20×20</option><option value=c>✏ other…</option></select>
@@ -2297,6 +2304,7 @@ transform:translate(-50%,-50%)}
  <button id=fsmouse onclick="fsMouse()">🖱 <span class=lbl>Mouse: </span><i>OFF</i></button>
  <button onclick="fsKeysBar()">🔣<span class=lbl> Keys</span></button>
  <button id=fsgrid onclick="gridToggle()">▦<span class=lbl> Grid</span></button>
+ {% if not phone %}<button id=fsfast onclick="fastToggle()">🚀<span class=lbl> Fast</span></button>{% endif %}
  <button onclick="fsPhoneKb()" title="Phone / tablet keyboard">📱<span class=lbl> Type</span></button>
  <select id=fsevery onchange="every_set(this.value)" style="padding:5px;border-radius:8px;min-width:74px;flex:0 0 auto">
   <option value=s0.0334>🧩 30/s</option><option value=s0.0667>🧩 15/s</option><option value=s0.1>🧩 10/s</option>
@@ -2707,6 +2715,53 @@ function rzLoop(){requestAnimationFrame(rzLoop);const im=document.getElementById
  RZ.h.style.display='flex';RZ.h.style.left=(R.left+(R.width+w)/2-28)+'px';RZ.h.style.top=(R.top+(R.height+h)/2-28)+'px'}
 requestAnimationFrame(rzLoop);
 (()=>{let v='';try{v=localStorage.getItem(VK)||''}catch(e){}viewSet(v||'fit')})();
+
+/* 🚀 Fast live screen: the PC sends its screen as live video (WebRTC) right
+   to this page. Clicks, keys, grid keep working on top (the picture stays
+   under the video for them). Nothing is recorded. */
+const FV={sid:null,pc:null,after:0,v:null,prevEvery:null,t:null};
+async function fvApi(p,b){const r=await fetch(p,{method:b?'POST':'GET',headers:{'Content-Type':'application/json'},body:b?JSON.stringify(b):undefined});
+ if(r.status==401){location='/login';throw 0}return r.json()}
+function fvSend(m){if(FV.sid)return fvApi('/ui/cam/'+FV.sid+'/send',m).catch(()=>{})}
+function fvBtn(t,on){['fastbtn','fsfast'].forEach(i=>{const b=document.getElementById(i);if(!b)return;b.classList.toggle('on',!!on);
+  if(i=='fastbtn'){b.textContent=t;b.style.background=on?'#16a34a':'';b.style.color=on?'#fff':''}})}
+async function fastToggle(){if(FV.sid)return fastStop();
+ if(!img.naturalWidth)cmd('shot',{});            // one picture so clicks know the size
+ fvBtn('🚀 connecting…',true);
+ let r;try{r=await fvApi('/ui/cam/'+encodeURIComponent(NAME)+'/start',{src:'screen',q:document.getElementById('fastq').value})}
+ catch(e){fvBtn('🚀 Fast');return}
+ FV.sid=r.sid;FV.after=0;const pc=FV.pc=new RTCPeerConnection({iceServers:r.ice});
+ pc.addTransceiver('video',{direction:'recvonly'});
+ if(!FV.v){const v=FV.v=document.createElement('video');v.autoplay=true;v.muted=true;v.playsInline=true;
+  v.style.cssText='position:fixed;pointer-events:none;z-index:2147482990;background:#000;object-fit:fill;display:none';document.body.appendChild(v)}
+ pc.ontrack=e=>{FV.v.srcObject=new MediaStream([e.track])};
+ pc.onicecandidate=e=>{if(e.candidate)fvSend({type:'cand',c:e.candidate.toJSON()})};
+ pc.onconnectionstatechange=()=>{const s=pc.connectionState;
+  if(s=='connected'){fvBtn('🚀 FAST',true);const ev=document.getElementById('every');
+   if(FV.prevEvery==null){FV.prevEvery=ev.value;if(live){ev.value='5';shotCmd('5')}}}   // fewer pictures while video runs
+  else if(s=='failed'){alert('🚀 Fast video could not connect.\\nThe normal live pictures keep working.');fastStop()}};
+ await pc.setLocalDescription(await pc.createOffer());
+ fvSend({type:'offer',sdp:pc.localDescription.sdp});
+ FV.t=setTimeout(()=>{if(FV.pc&&!FV.pc.remoteDescription){alert('🚀 The PC did not answer.\\nIt needs the newest KeyPresser app (with fast video) and must be online.');fastStop()}},30000);
+ fvPoll(FV.sid)}
+async function fvPoll(my){while(FV.sid==my){let r;try{r=await fvApi('/ui/cam/'+my+'/recv?after='+FV.after+'&wait=15')}catch(e){await new Promise(x=>setTimeout(x,1500));continue}
+ if(FV.sid!=my)return;if(r.ended)return fastStop(true);FV.after=r.n;
+ for(const m of r.msgs){try{
+  if(m.type=='answer')await FV.pc.setRemoteDescription({type:'answer',sdp:m.sdp});
+  else if(m.type=='cand'&&m.c)await FV.pc.addIceCandidate(m.c);
+  else if(m.type=='state'&&m.err){alert('🚀 '+m.err);return fastStop()}
+  else if(m.type=='bye')return fastStop(true)}catch(e){console.log(e)}}}}
+async function fastStop(quiet){const s=FV.sid;FV.sid=null;clearTimeout(FV.t);
+ if(FV.pc){try{FV.pc.close()}catch(e){}}FV.pc=null;if(FV.v){FV.v.style.display='none';FV.v.srcObject=null}
+ if(FV.prevEvery!=null){const ev=document.getElementById('every');ev.value=FV.prevEvery;if(live)shotCmd(FV.prevEvery);FV.prevEvery=null}
+ fvBtn('🚀 Fast');if(s){try{await fvApi('/ui/cam/'+s+'/stop',{})}catch(e){}}}
+function fvLoop(){requestAnimationFrame(fvLoop);const v=FV.v;if(!v)return;
+ if(!FV.sid||!v.videoWidth||!img.offsetParent&&getComputedStyle(img).position!='fixed'){v.style.display='none';return}
+ const R=img.getBoundingClientRect(),nw=img.naturalWidth||v.videoWidth,nh=img.naturalHeight||v.videoHeight;
+ const k=Math.min(R.width/nw,R.height/nh),w=nw*k,h=nh*k;
+ v.style.display='block';v.style.left=(R.left+(R.width-w)/2)+'px';v.style.top=(R.top+(R.height-h)/2)+'px';v.style.width=w+'px';v.style.height=h+'px'}
+requestAnimationFrame(fvLoop);
+addEventListener('pagehide',()=>{if(FV.sid)navigator.sendBeacon('/ui/cam/'+FV.sid+'/stop',new Blob(['{}'],{type:'application/json'}))});
 </script></body></html>"""
 
 

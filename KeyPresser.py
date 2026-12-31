@@ -1350,6 +1350,43 @@ class RemoteClient:
             c = self.inq.get()
             self._run(c)
 
+    def _fast_screen(self, a, c):
+        """🚀 Fast live screen: the screen as live video (WebRTC) straight to
+        the browser. Nothing is recorded."""
+        old = getattr(self, "rtc", None)
+        if c.get("cmd") == "cam_stop":
+            if old and (not c.get("sid") or c.get("sid") == old.sid):
+                old.stop()
+                self.rtc = None
+                a.log("🚀 fast live screen off")
+            return self._ack(c, True, "fast screen stopped")
+        if c.get("src") != "screen":
+            return self._ack(c, False, "this PC has no camera - use 🚀 Fast "
+                                       "on the screen")
+        try:
+            import kp_rtc
+        except Exception as e:
+            return self._ack(c, False, f"fast video is not in this build "
+                                       f"({e})")
+        ok, why = kp_rtc.available()
+        if not ok:
+            return self._ack(c, False, why)
+        if old:
+            old.stop()
+
+        def grab(maxw):
+            vx, vy, vw, vh = virtual_screen()
+            sc = min(1.0, float(maxw) / max(1, vw))
+            return _grab_bgra(vx, vy, vw, vh, sc, fast=True)
+        sess = kp_rtc.Session(
+            str(c.get("sid", "")), c.get("ice") or [],
+            lambda m, p, b: _rhttp(m, p, b, timeout=25), grab,
+            q=str(c.get("q", "mid")), log=a.log)
+        self.rtc = sess
+        sess.start()
+        a.log(f"🚀 fast live screen on ({sess.q})")
+        return self._ack(c, True, "🚀 fast screen starting")
+
     def _ack(self, c, ok, msg=""):
         try:
             _rhttp("POST", "/api/ack", {"id": c.get("id"), "cmd": c.get("cmd"),
@@ -1409,6 +1446,8 @@ class RemoteClient:
                     a.log(f"remote {n} {msg}")
                 self.shot_now = self.live
                 return self._ack(c, True, msg)
+            if n in ("cam_start", "cam_stop"):
+                return self._fast_screen(a, c)
             if n == "shot" and c.get("hd"):
                 # 📸 one sharp full-size picture (not the small live one)
                 import io as _io
