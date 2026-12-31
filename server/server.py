@@ -241,6 +241,11 @@ def api_hb(name):
         st["status"] = data
         st["last_seen"] = time.time()
         st["ip"] = request.remote_addr or ""
+        if data.get("android"):          # remember it is a phone (📷 Camera)
+            t_ = pc_by_name(name)
+            if not PCS[t_].get("phone"):
+                PCS[t_]["phone"] = True
+                save_pcs()
         if time.time() - was > ONLINE_SECS:
             add_log(st, f"🟢 online (KeyPresser {data.get('version', '?')})")
         return jsonify(_reply(st))
@@ -847,8 +852,10 @@ if not os.environ.get("KP_NO_UPDATE_LOOP"):
 
 def _kind_of(name):
     with LOCK:
-        return "phone" if (pc_state(name).get("status") or {}).get(
-            "android") else "pc"
+        if (pc_state(name).get("status") or {}).get("android"):
+            return "phone"
+        t = next((t for t, i in PCS.items() if i["name"] == name), None)
+        return "phone" if t and PCS[t].get("phone") else "pc"
 
 
 @app.get("/api/update/info")
