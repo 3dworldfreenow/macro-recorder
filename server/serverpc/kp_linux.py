@@ -164,4 +164,15 @@ if __name__ == "__main__":
         argv += ["--remote-url", url, "--remote-token", tok,
                  "--remote-allow-keys"]
     sys.argv = argv + sys.argv[1:]
-    K.main()
+    print("☁ server PC app starting:", " ".join(
+        a if not a.startswith("kp_") else "kp_…" for a in sys.argv[1:]),
+        flush=True)
+    import atexit
+    import traceback
+    atexit.register(lambda: print("☁ app exit", flush=True))
+    try:
+        K.main()
+        print("☁ main() returned (window closed)", flush=True)
+    except BaseException:
+        traceback.print_exc()
+        raise

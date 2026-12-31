@@ -1478,7 +1478,8 @@ jobs:
           docker run -d --name spc --user 1000:1000 --shm-size 1g --cap-drop ALL \
             -e HOME=/data -v $PWD/server/serverpc:/app:ro -v /tmp/spc:/data kp-serverpc
           sleep 25
-          docker logs spc 2>&1 | grep -v dbus | tail -n 30
+          docker logs spc 2>&1 | grep -v dbus | tail -n 80
+          echo "----- app.log"; tail -n 80 /tmp/spc/app.log || true
           docker exec spc pgrep -af "kp_linux.py"
           docker exec spc python3 -c "from PIL import ImageGrab; print(ImageGrab.grab(xdisplay=':99').size)"
           docker stats --no-stream spc

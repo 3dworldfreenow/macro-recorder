@@ -2,7 +2,7 @@
 # ☁ Server PC: a virtual screen, a small window manager, then KeyPresser.
 export DISPLAY=:99 HOME=/data
 rm -f /tmp/.X99-lock
-Xvfb :99 -screen 0 "${KP_SCREEN:-1366x768x24}" -nolisten tcp -ac &
+Xvfb :99 -screen 0 "${KP_SCREEN:-1366x768x24}" -nolisten tcp -ac +extension RECORD &
 for i in $(seq 1 100); do xdpyinfo -display :99 >/dev/null 2>&1 && break; sleep 0.1; done
 xdpyinfo -display :99 >/dev/null 2>&1 && echo "screen :99 ready" || echo "✖ virtual screen did not start"
 fluxbox >/dev/null 2>&1 &
@@ -20,8 +20,10 @@ cd /data
 while true; do
   cp -f /app/KeyPresser.py /app/kp_linux.py /data/
   echo "=== app start $(date)" | tee -a /data/app.log
-  python3 -u kp_linux.py 2>&1 | grep --line-buffered -v 'dbus\|ERROR:.*component' | tee -a /data/app.log
+  python3 -u -X faulthandler kp_linux.py >> /data/app.log 2>&1
+  rc=$?
+  grep -v 'dbus\|ERROR:.*component' /data/app.log | tail -n 40
   tail -c 200000 /data/app.log > /data/app.log.tmp && mv -f /data/app.log.tmp /data/app.log
-  echo "=== app stopped - starting again in 10 s"
+  echo "=== app stopped (code $rc) - starting again in 10 s"
   sleep 10
 done
