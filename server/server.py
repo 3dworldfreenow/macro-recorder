@@ -3121,6 +3121,13 @@ input[type=password]{padding:8px 10px;border-radius:10px;border:1px solid #cbd5e
 <div class=bar></div><main>
 <div class=card><b>How it works</b><p class=muted style="margin:6px 0 0">The server gets the newest PC app and phone app from GitHub and hands them
 only to its own signed PCs and phones. Press <b>⬆ Update all</b> - or update one first to try it. Keep the old build to go back.</p></div>
+<div class="card k" id=srvcard><h2>🖥 This server <small class=muted>macro-recorder · server.py + ☁ Server PC files</small></h2>
+<div class=row2 id=srvrow><span class=muted>checking…</span></div>
+<div class=row2><button onclick="srvLoad(true)">🔄 Check GitHub</button>
+<button id=srvbtn onclick="srvUp()" style="background:linear-gradient(135deg,#22c55e,#16a34a);color:#fff">⬆ Update server from GitHub</button>
+<span id=srvmsg class=muted></span></div>
+<p class=muted style="margin:0">Gets the newest server from GitHub, checks it, keeps the old one (data/server.py.bak) and restarts in a few seconds.
+PCs and phones reconnect by themselves. The ☁ Server PC files come too - press 🔄 Restart on a server PC after.</p></div>
 <div id=kinds></div>
 <div class="card k"><h2>🔑 GitHub token <small class=muted id=tokst></small></h2>
 <p class=muted style="margin:0">Only needed when the GitHub repos are <b>private</b>. Make a fine-grained token on GitHub
@@ -3135,6 +3142,23 @@ async function post(a,d){const r=await (await fetch('/ui/updates/'+a,{method:'PO
 async function tok(rm){const t=rm?'':$('tok').value.trim();if(!rm&&!t)return;$('tokmsg').textContent='⏳';
  const r=await (await fetch('/ui/updates/token',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({token:t})})).json();
  $('tok').value='';$('tokmsg').textContent=r.msg||'';load()}
+let SV={};
+async function srvLoad(check){try{SV=await (await fetch('/ui/server'+(check?'?check=1':''),{cache:'no-store'})).json()}catch(e){return}
+ $('srvrow').innerHTML=`<b>Running:</b> <span class=${SV.update?'old':'cur'}>${SV.build?'build '+esc(SV.build):'older build'}</span>
+  <span class=muted>· GitHub newest: ${SV.newest?'build '+esc(SV.newest):'?'}</span>
+  ${SV.update?'<b class=old>· newer server on GitHub</b>':(SV.newest?'<span class=ok>· ✔ up to date</span>':'')}
+  ${SV.err?`<span class=bad>✖ ${esc(SV.err)}</span>`:''}${SV.update&&SV.notes?`<div class=muted style="flex-basis:100%">${esc(SV.notes)}</div>`:''}`}
+async function srvUp(){
+ if(!confirm((SV.update?'Update the server to build '+SV.newest:'The server looks up to date. Get it from GitHub again anyway')+'?\n\nIt restarts in a few seconds.'))return;
+ const b=$('srvbtn');b.disabled=true;b.textContent='⏳ Updating…';
+ let d={};try{d=await (await fetch('/ui/server/update',{method:'POST'})).json()}catch(e){d={ok:false,msg:'no answer'}}
+ if(!d.ok){$('srvmsg').textContent='✖ '+(d.msg||'failed');b.disabled=false;b.textContent='⬆ Update server from GitHub';return}
+ b.textContent='♻ Restarting…';const was=SV.code;await new Promise(r=>setTimeout(r,2500));
+ for(let i=0;i<40;i++){await new Promise(r=>setTimeout(r,1500));
+  try{const r=await fetch('/ui/server?check=1',{cache:'no-store'});if(r.ok){const v=await r.json();if(v.code!==was||!SV.update){SV=v;break}}}catch(e){}}
+ b.disabled=false;b.textContent='⬆ Update server from GitHub';await srvLoad(true);
+ $('srvmsg').textContent=SV.update?'✖ still old - try again':'✔ server is build '+SV.build}
+srvLoad();
 let D=null;
 async function load(){D=await (await fetch('/ui/updates')).json();
  $('tokst').textContent=D.token?(D.token_env?'· set on the server (KP_GITHUB_TOKEN)':'· ✔ saved'):'· not set (fine while the repos are public)';
