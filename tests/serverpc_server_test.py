@@ -37,6 +37,12 @@ with tarfile.open(fileobj=buf, mode="w:gz") as tf:
         src = os.path.join(ROOT, "server", "serverpc", n)
         if n == "KeyPresser.py":
             src = os.path.join(ROOT, "KeyPresser.py")
+        if n == "start.sh":                 # as the Windows build packs it
+            b = open(src, "rb").read().replace(b"\n", b"\r\n")
+            ti = tarfile.TarInfo("serverpc/start.sh")
+            ti.size = len(b)
+            tf.addfile(ti, io.BytesIO(b))
+            continue
         tf.add(src, arcname="serverpc/" + n)
     evil = tarfile.TarInfo("../../evil.sh")
     evil.size = 4
@@ -49,6 +55,7 @@ r = c.post("/ui/serverpc/files", json={}).get_json()
 print(r)
 assert r["ok"], r
 assert not os.path.exists(os.path.join(tmp, "evil.sh"))
+assert b"\r" not in open(os.path.join(S.SPC_APP, "start.sh"), "rb").read()
 assert os.stat(os.path.join(S.SPC_APP, "start.sh")).st_mode & stat.S_IXUSR
 
 d = c.get("/ui/serverpc").get_json()

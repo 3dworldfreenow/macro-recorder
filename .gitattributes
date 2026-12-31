@@ -1,0 +1,4 @@
+# keep Linux line endings for the ☁ Server PC files, even when the
+# Windows build machine checks them out
+*.sh text eol=lf
+server/serverpc/* text eol=lf

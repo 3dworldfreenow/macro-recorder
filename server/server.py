@@ -1107,6 +1107,8 @@ def spc_get_files():
             if not m.isfile() or nm not in SPC_FILES + SPC_EXTRA:
                 continue                       # only the known files
             body = tf.extractfile(m).read()
+            if nm != "KeyPresser.py":            # Linux line endings
+                body = body.replace(b"\r\n", b"\n")
             tmp = os.path.join(SPC_APP, "." + nm + ".new")
             with open(tmp, "wb") as f:
                 f.write(body)
