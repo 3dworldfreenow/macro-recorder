@@ -2435,7 +2435,7 @@ setInterval(()=>{if(document.getElementById('gbg').style.display=='flex')guestLi
 paint(); tick(); setInterval(tick,1000);
 
 /* ▦ Grid over the screen picture (only on this page; not sent to the PC) */
-const GR={on:false,c:10,r:10,cv:null,last:''};
+const GR={on:true,c:10,r:10,cv:null,last:''};
 try{const g=JSON.parse(localStorage.getItem('kp_grid')||'null');if(g){GR.on=!!g.on;GR.c=g.c||10;GR.r=g.r||10}}catch(e){}
 function gridSave(){try{localStorage.setItem('kp_grid',JSON.stringify({on:GR.on,c:GR.c,r:GR.r}))}catch(e){}}
 function gridUi(){const t=GR.on?'on':'';['gridbtn','fsgrid'].forEach(i=>{const b=document.getElementById(i);if(b)b.classList.toggle('on',GR.on)});
