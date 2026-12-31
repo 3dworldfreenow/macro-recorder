@@ -1070,6 +1070,9 @@ SPC_FILES = ("Dockerfile", "start.sh", "kp_linux.py", "KeyPresser.py",
              "kp-serverpc", "setup-server-pc.sh", "VERSION")
 SPC_EXTRA = ("show-app.sh", "open-chrome.sh")     # newer files
 SPC_BUSY = {}
+# screen sizes of a server PC (the 📱 one is the shape of a Samsung A13)
+SPC_SCREENS = {"pc": "1366x768x24", "hd": "1280x720x24",
+               "big": "1600x900x24", "phone": "720x1600x24"}
 
 
 def spc_slug(name):
@@ -1236,6 +1239,7 @@ def ui_spc():
                     "busy": SPC_BUSY.get(slug, ""),
                     "online": summary(i["name"])["online"],
                     "mem": i.get("mem", "3g"),
+                    "screen": i.get("screen", "1366x768x24")[:-3],
                     "vnc": bool(i.get("vnc_port")) and bool(spc_vnc_secret()),
                     "profiles": spc_profiles(slug)})
     return jsonify(ready=ok, helper=ver if ok else "", why="" if ok else ver,
@@ -1306,6 +1310,18 @@ def ui_spc_action(action):
     if not info:
         return jsonify(ok=False, msg="no such server PC")
     slug = info["cloud"]
+    if action == "screen":
+        sz = SPC_SCREENS.get(str(d.get("size", "")))
+        if not sz:
+            return jsonify(ok=False, msg="unknown size")
+        with LOCK:
+            PCS[tok]["screen"] = sz
+            save_pcs()
+        info = spc_vnc(tok)
+        spc_write_env(slug, tok, info.get("url", ""), info)
+        SPC_BUSY[slug] = "starting…"
+        _spc_bg(slug, lambda: spc_run("start", slug, timeout=1800))
+        return jsonify(ok=True, msg="screen changed - restarting (20 s)")
     if action in ("start", "restart"):
         if "mem" in d and re.match(r"^[1-6]g$", str(d["mem"])):
             with LOCK:
@@ -3091,6 +3107,9 @@ async function load(){D=await (await fetch('/ui/serverpc')).json();
    ${run?`<button onclick="act('stop','${esc(p.name)}')">⏹ Stop</button><button onclick="act('restart','${esc(p.name)}')">🔄 Restart</button>
    <button onclick="act('chrome-off','${esc(p.name)}')">✖ Close Chrome</button>`:`<button onclick="act('start','${esc(p.name)}')">▶ Start</button>`}
    <button onclick="mem('${esc(p.name)}','${esc(p.mem)}')">🧠 ${esc(p.mem)}</button>
+   <select title="Screen size" onchange="if(this.value&&confirm('Change the screen to '+this.options[this.selectedIndex].text+'? It restarts.'))act('screen','${esc(p.name)}',{size:this.value});else this.value=''">
+    <option value="">🖥 ${esc(p.screen)}</option><option value=phone>📱 Phone (Samsung A13 shape) 720×1600</option>
+    <option value=pc>🖥 PC 1366×768</option><option value=hd>💻 Small 1280×720</option><option value=big>🖥 Big 1600×900</option></select>
    <button onclick="act('logs','${esc(p.name)}')">📄 Log</button><button onclick="del('${esc(p.name)}')">🗑</button></div>
   <div class=row2><b>Gmail profiles:</b> ${p.profiles.map(x=>`<span class=chip>${esc(x)}</span>`).join('')||'<span class=muted>none yet</span>'}
    ${run?`<button onclick="login('${esc(p.name)}')">➕ Add / open Gmail login</button>`:''}</div>

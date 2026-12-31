@@ -111,6 +111,15 @@ r = c.post("/ui/serverpc/restart", json={"name": "Cloud 1", "mem": "4g"}
 time.sleep(0.3)
 assert "KP_MEM=4g" in open(os.path.join(S.SPC_ROOT, "cloud-1",
                                         "kp.env")).read()
+r = c.post("/ui/serverpc/screen", json={"name": "Cloud 1", "size": "phone"}
+           ).get_json()
+assert r["ok"], r
+time.sleep(0.3)
+assert "KP_SCREEN=720x1600x24" in open(os.path.join(S.SPC_ROOT, "cloud-1",
+                                                   "kp.env")).read()
+assert c.get("/ui/serverpc").get_json()["pcs"][0]["screen"] == "720x1600"
+assert not c.post("/ui/serverpc/screen", json={"name": "Cloud 1",
+                  "size": "99x99; rm"}).get_json()["ok"]
 assert c.post("/ui/serverpc/logs", json={"name": "Cloud 1"}).get_json()[
     "logs"] == "app started"
 assert not c.post("/ui/serverpc/remove", json={"name": "Cloud 1",
