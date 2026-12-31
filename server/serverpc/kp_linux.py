@@ -155,6 +155,43 @@ for name, fn in {"_grab_bgra": _grab_bgra, "virtual_screen": virtual_screen,
                  "open_touch_keyboard": lambda: None}.items():
     setattr(K, name, fn)
 K._fast_method = lambda: "copy"
+
+# The app window on the server PC's screen: starts small in the taskbar,
+# the taskbar's "KeyPresser" button (or the website) brings it up, and
+# closing it only hides it (the app keeps running for the website).
+SHOW_FILE = "/tmp/kp_show"
+_app_init = K.App.__init__
+
+
+def _app_init_linux(self, root, *a, **k):
+    _app_init(self, root, *a, **k)
+    self.bg_close = True
+
+    def show():
+        try:
+            root.deiconify()
+            root.state("normal")
+            root.lift()
+            root.attributes("-topmost", True)
+            root.after(300, lambda: root.attributes("-topmost",
+                                                    bool(getattr(self, "on_top", False))))
+            root.focus_force()
+        except Exception:
+            pass
+
+    def poll():
+        if os.path.exists(SHOW_FILE):
+            try:
+                os.remove(SHOW_FILE)
+            except OSError:
+                pass
+            show()
+        root.after(400, poll)
+    root.after(400, poll)
+    root.after(1500, lambda: root.iconify())
+
+
+K.App.__init__ = _app_init_linux
 K.update_info = lambda: {"build": 0, "src": "server"}
 
 if __name__ == "__main__":

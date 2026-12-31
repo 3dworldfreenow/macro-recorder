@@ -1068,6 +1068,7 @@ SPC_ROOT = os.path.join(DATA, "serverpc")
 SPC_HELPER = os.environ.get("KP_SPC_HELPER", "/usr/local/sbin/kp-serverpc")
 SPC_FILES = ("Dockerfile", "start.sh", "kp_linux.py", "KeyPresser.py",
              "kp-serverpc", "setup-server-pc.sh", "VERSION")
+SPC_EXTRA = ("show-app.sh", "open-chrome.sh")     # newer files
 SPC_BUSY = {}
 
 
@@ -1103,7 +1104,7 @@ def spc_get_files():
     with tarfile.open(fileobj=io.BytesIO(data), mode="r:gz") as tf:
         for m in tf.getmembers():
             nm = os.path.basename(m.name)
-            if not m.isfile() or nm not in SPC_FILES:
+            if not m.isfile() or nm not in SPC_FILES + SPC_EXTRA:
                 continue                       # only the known files
             body = tf.extractfile(m).read()
             tmp = os.path.join(SPC_APP, "." + nm + ".new")

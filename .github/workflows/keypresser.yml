@@ -1387,7 +1387,7 @@ jobs:
         shell: pwsh
         run: |
           Copy-Item KeyPresser.py server\serverpc\KeyPresser.py
-          tar -czf serverpc.tar.gz -C server serverpc/Dockerfile serverpc/start.sh serverpc/kp_linux.py serverpc/KeyPresser.py serverpc/kp-serverpc serverpc/setup-server-pc.sh serverpc/VERSION
+          tar -czf serverpc.tar.gz -C server serverpc/Dockerfile serverpc/start.sh serverpc/kp_linux.py serverpc/KeyPresser.py serverpc/kp-serverpc serverpc/setup-server-pc.sh serverpc/show-app.sh serverpc/open-chrome.sh serverpc/VERSION
           tar -tzf serverpc.tar.gz
 
       - name: Publish release
@@ -1483,4 +1483,14 @@ jobs:
           docker exec spc pgrep -af "kp_linux.py"
           docker exec spc python3 -c "from PIL import ImageGrab; print(ImageGrab.grab(xdisplay=':99').size)"
           docker stats --no-stream spc
+          docker rm -f spc
+      - name: Server PC end to end (server + box, timer, Chrome, app window)
+        run: KP_SHOTS=$PWD python tests/serverpc_box_test.py
+      - name: Server PC screen pictures
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: serverpc-screens
+          path: screen*.png
+          if-no-files-found: ignore
 
