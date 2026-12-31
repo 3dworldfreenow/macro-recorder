@@ -1638,6 +1638,7 @@ def gmail_lists(url, variables):
     if "mail.google.com" not in (url or "") or "#search/" not in url:
         return url
     head, tail = url.split("#search/", 1)
+    tail = re.sub(r"%7B([A-Za-z_]\w*)%7D", r"{\1}", tail, flags=re.I)
 
     def one(m):
         name = m.group(1)
@@ -11024,8 +11025,15 @@ class App:
                     self.log(f"seq {ctx['loop']} remote goto {i + 1}")
             spent = 0.0          # time a step already used of its wait
             st0 = steps[i]
-            if st0.get("type") == "link" and "{" in str(st0.get("url", "")):
-                st0 = dict(st0, url=gmail_lists(st0["url"], ctx["vars"]))
+            if st0.get("type") == "link" and re.search(
+                    r"\{|%7B", str(st0.get("url", "")), re.I):
+                # a saved list = ALL its words (vars holds only the one
+                # picked for this loop; raw holds the whole list)
+                lv = dict(ctx["vars"])
+                for k_, r_ in ctx["raw"].items():
+                    if re.search(r"[\n,;|]", str(r_ or "")):
+                        lv[k_] = r_
+                st0 = dict(st0, url=gmail_lists(st0["url"], lv))
             st = resolve_vars(st0, ctx["vars"])
             nxt = i + 1
             sid = f"{prefix}{i + 1}"

@@ -35,6 +35,17 @@ check("%7B%7B" not in r2 and "gmail.com+yahoo.com" in r2,
 check(ns["gmail_lists"](ns["gmail_url"]("{one}"), V).endswith("#search/x.com"),
       "a one-word list is just the word")
 check(ns["gmail_lists"](u, {}) == u, "an unknown name is left as it is")
+hand = ("https://mail.google.com/mail/u/{user}/#search/"
+        "in%3Aspam+is%3Aunread+{domain}")
+r3 = ns["gmail_lists"](hand, {"domain": "gmail.com, yahoo.com", "user": 0})
+check(r3.endswith("in%3Aspam+is%3Aunread+%7Bgmail.com+yahoo.com%7D")
+      and "/u/{user}/" in r3, f"hand-typed link, whole list -> {r3}")
+r4 = ns["gmail_lists"](hand.replace("{domain}", "%7Bdomain%7D"),
+                       {"domain": "a.com\nb.com"})
+check(r4.endswith("%7Ba.com+b.com%7D"), f"%7Bdomain%7D also works -> {r4}")
+# the run uses the whole list, not the one picked for this loop
+run = src[src.index("# a saved list = ALL its words"):][:400]
+check('ctx["raw"]' in run, "run time reads the whole list (raw)")
 if "parse_gmail_url" in ns:
     p = ns["parse_gmail_url"](u)
     check(p["words"] == ["{domains}"] and p["sender"],
