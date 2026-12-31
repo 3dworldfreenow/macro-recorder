@@ -14,13 +14,21 @@ if [ -n "${KP_VNC_PASS:-}" ]; then
       -rfbauth /data/.vnc/pass -noxdamage -quiet -nopw >/dev/null 2>&1; sleep 1; done) &
   (while true; do websockify --web /usr/share/novnc 6080 127.0.0.1:5900 >/dev/null 2>&1; sleep 1; done) &
 fi
+# Tk (the app's window) crashes on colour emoji fonts (old libXft), so the
+# app gets a font list without them; Chrome still gets colour emoji.
+cat > /tmp/fonts-tk.conf <<'EOF2'
+<?xml version="1.0"?><!DOCTYPE fontconfig SYSTEM "fonts.dtd">
+<fontconfig><include ignore_missing="yes">/etc/fonts/fonts.conf</include>
+<selectfont><rejectfont><glob>*Color*Emoji*</glob><pattern><patelt name="color"><bool>true</bool></patelt></pattern></rejectfont></selectfont>
+</fontconfig>
+EOF2
 cd /data
 # keep the box (screen + live browser) up even if the app stops;
 # the app's errors go to the log (📄 Log) and /data/app.log
 while true; do
   cp -f /app/KeyPresser.py /app/kp_linux.py /data/
   echo "=== app start $(date)" | tee -a /data/app.log
-  python3 -u -X faulthandler kp_linux.py >> /data/app.log 2>&1
+  FONTCONFIG_FILE=/tmp/fonts-tk.conf python3 -u -X faulthandler kp_linux.py >> /data/app.log 2>&1
   rc=$?
   grep -v 'dbus\|ERROR:.*component' /data/app.log | tail -n 40
   tail -c 200000 /data/app.log > /data/app.log.tmp && mv -f /data/app.log.tmp /data/app.log

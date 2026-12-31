@@ -99,7 +99,8 @@ _link_args = K.link_args
 def link_args(url, opts):
     opts = dict(opts or {}, browser="Chrome")
     args = _link_args(url, opts) or [CHROME, url]
-    return args[:1] + [f"--user-data-dir={DATA}", "--no-first-run",
+    # Chrome gets the normal font list (with colour emoji) back
+    return ["env", "-u", "FONTCONFIG_FILE"] + args[:1] + [f"--user-data-dir={DATA}", "--no-first-run",
                        "--no-default-browser-check", "--password-store=basic",
                        "--disable-dev-shm-usage", "--no-sandbox",
                        "--test-type"] + args[1:]
