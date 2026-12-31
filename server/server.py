@@ -43,7 +43,8 @@ ONLINE_SECS = 45      # no heartbeat for this long = offline
 APP_CMDS = {"start", "stop", "pause", "resume", "restart_project",
             "open_project", "restart_app", "skip_step", "goto_step",
             "next_loop", "set_var", "shot", "get_terms", "update_app",
-            "check_update", "get_file", "put_file", "steppics", "run_step", "start_later", "cancel_later", "airplane", "wake"}
+            "check_update", "get_file", "put_file", "steppics", "run_step", "start_later", "cancel_later", "airplane", "wake",
+            "cam_start", "cam_stop"}
 KEY_CMDS = {"key", "type", "click", "scroll", "swipe"}          # need "allow remote keyboard"
 
 app = Flask(__name__)
@@ -1068,7 +1069,7 @@ SPC_ROOT = os.path.join(DATA, "serverpc")
 SPC_HELPER = os.environ.get("KP_SPC_HELPER", "/usr/local/sbin/kp-serverpc")
 SPC_FILES = ("Dockerfile", "start.sh", "kp_linux.py", "KeyPresser.py",
              "kp-serverpc", "setup-server-pc.sh", "VERSION")
-SPC_EXTRA = ("show-app.sh", "open-chrome.sh")     # newer files
+SPC_EXTRA = ("show-app.sh", "open-chrome.sh", "setup-turn.sh")     # newer files
 SPC_BUSY = {}
 # screen sizes of a server PC (the 📱 one is the shape of a Samsung A13)
 SPC_SCREENS = {"pc": "1366x768x24", "hd": "1280x720x24",
@@ -1357,12 +1358,205 @@ def ui_spc_action(action):
     return jsonify(ok=False, msg="unknown")
 
 
+
+# ------------------------------------------------ 📷 Live camera (WebRTC)
+# Live camera + sound from a phone straight to the browser (WebRTC). The
+# server only passes the short setup messages (offer / answer / network
+# candidates) between the two. Video and sound are never stored here; when
+# the phone can't reach the browser directly they pass live through the
+# TURN relay (coturn, set up by setup-turn.sh) and are not kept there either.
+CAM = {}                               # sid -> session
+CAM_COND = threading.Condition()
+CAM_IDLE = 60                          # no poll from the page for 60 s = end
+CAM_MAX = 6 * 3600
+
+
+def turn_conf():
+    try:
+        with open(os.path.join(DATA, "turn.json")) as f:
+            return json.load(f)
+    except Exception:
+        return {}
+
+
+def ice_servers():
+    """STUN + TURN for both sides. TURN logins last 2 h (coturn REST
+    style: user = expiry time, password = HMAC of it with the secret)."""
+    import base64
+    import hashlib
+    t = turn_conf()
+    host, port = t.get("host"), int(t.get("port") or 3478)
+    if not (host and t.get("secret")):
+        return [{"urls": ["stun:stun.l.google.com:19302"]}]
+    user = f"{int(time.time()) + 7200}:kp"
+    cred = base64.b64encode(hmac.new(t["secret"].encode(), user.encode(),
+                                     hashlib.sha1).digest()).decode()
+    return [{"urls": [f"stun:{host}:{port}"]},
+            {"urls": [f"turn:{host}:{port}?transport=udp",
+                      f"turn:{host}:{port}?transport=tcp"],
+             "username": user, "credential": cred}]
+
+
+def _cam_gc():
+    now = time.time()
+    for sid in [k for k, c in CAM.items()
+                if now - c["web_seen"] > CAM_IDLE or now - c["t0"] > CAM_MAX]:
+        CAM.pop(sid, None)
+
+
+def _cam_put(sid, side, msg):
+    with CAM_COND:
+        c = CAM.get(sid)
+        if not c:
+            return False
+        box = c["to_" + side]
+        box.append(msg)
+        if len(box) > 300:
+            del box[:100]
+            c["drop_" + side] += 100
+        CAM_COND.notify_all()
+        return True
+
+
+def _cam_get(sid, side, after, wait):
+    """Messages for one side after number `after` (waits up to `wait` s)."""
+    end = time.time() + wait
+    with CAM_COND:
+        while True:
+            c = CAM.get(sid)
+            if not c:
+                return None, 0
+            c[("web" if side == "web" else "phone") + "_seen"] = time.time()
+            box, base = c["to_" + side], c["drop_" + side]
+            i = max(0, after - base)
+            if i < len(box) or time.time() >= end:
+                return box[i:], base + len(box)
+            CAM_COND.wait(min(1.0, end - time.time()))
+
+
+def _cam_msg():
+    d = request.get_json(silent=True) or {}
+    if len(request.get_data()) > 65536 or not isinstance(d, dict) or \
+            d.get("type") not in ("offer", "answer", "cand", "ctl", "bye",
+                                  "state"):
+        return None
+    return d
+
+
+@app.get("/cam/<name>")
+@login_required
+def cam_page(name):
+    pc_by_name(name)
+    return render_template_string(CAM_HTML, name=name)
+
+
+@app.post("/ui/cam/<name>/start")
+@login_required
+def ui_cam_start(name):
+    pc_by_name(name)
+    d = request.get_json(silent=True) or {}
+    opts = {"cam": "front" if d.get("cam") == "front" else "back",
+            "q": d.get("q") if d.get("q") in ("low", "mid", "high") else "mid",
+            "mic": d.get("mic", True) is not False}
+    sid = secrets.token_urlsafe(16)
+    ice = ice_servers()
+    with CAM_COND:
+        _cam_gc()
+        for k in [k for k, c in CAM.items() if c["name"] == name]:
+            CAM.pop(k)                        # one live camera per phone
+        now = time.time()
+        CAM[sid] = {"name": name, "t0": now, "web_seen": now,
+                    "phone_seen": 0, "to_web": [], "to_phone": [],
+                    "drop_web": 0, "drop_phone": 0, "opts": opts}
+    with LOCK:
+        st = pc_state(name)
+        cid = st["next_id"]
+        st["next_id"] += 1
+        st["queue"].append({"id": cid, "cmd": "cam_start", "sid": sid,
+                            "ice": ice, **opts})
+        st["quick_until"] = max(st.get("quick_until", 0), time.time() + 60)
+        add_log(st, f"→ 📷 live camera ({opts['cam']}, {opts['q']}"
+                    f"{', sound' if opts['mic'] else ''})")
+        st["cond"].notify_all()
+    return jsonify(sid=sid, ice=ice, id=cid,
+                   relay=bool(turn_conf().get("secret")))
+
+
+@app.post("/ui/cam/<sid>/send")
+@login_required
+def ui_cam_send(sid):
+    m = _cam_msg()
+    if m is None:
+        return jsonify(ok=False, error="bad message"), 400
+    return jsonify(ok=_cam_put(sid, "phone", m))
+
+
+@app.get("/ui/cam/<sid>/recv")
+@login_required
+def ui_cam_recv(sid):
+    msgs, n = _cam_get(sid, "web", int(request.args.get("after", 0) or 0),
+                       min(20.0, float(request.args.get("wait", 15) or 0)))
+    if msgs is None:
+        return jsonify(ended=True, msgs=[], n=0)
+    with CAM_COND:
+        c = CAM.get(sid) or {}
+        ph = c.get("phone_seen", 0)
+    return jsonify(msgs=msgs, n=n, phone=bool(ph) and time.time() - ph < 30)
+
+
+@app.post("/ui/cam/<sid>/stop")
+@login_required
+def ui_cam_stop(sid):
+    with CAM_COND:
+        c = CAM.pop(sid, None)
+        CAM_COND.notify_all()
+    if c:
+        with LOCK:
+            st = pc_state(c["name"])
+            cid = st["next_id"]
+            st["next_id"] += 1
+            st["queue"].append({"id": cid, "cmd": "cam_stop", "sid": sid})
+            add_log(st, "→ 📷 live camera off")
+            st["cond"].notify_all()
+    return jsonify(ok=True)
+
+
+def _cam_mine(name, sid):
+    with CAM_COND:
+        c = CAM.get(sid)
+        return bool(c) and c["name"] == name
+
+
+@app.post("/api/cam/<sid>/send")
+@pc_auth
+def api_cam_send(name, sid):
+    if not _cam_mine(name, sid):
+        return jsonify(ok=False, ended=True)
+    m = _cam_msg()
+    if m is None:
+        return jsonify(ok=False, error="bad message"), 400
+    return jsonify(ok=_cam_put(sid, "web", m))
+
+
+@app.get("/api/cam/<sid>/recv")
+@pc_auth
+def api_cam_recv(name, sid):
+    if not _cam_mine(name, sid):
+        return jsonify(ended=True, msgs=[], n=0)
+    msgs, n = _cam_get(sid, "phone", int(request.args.get("after", 0) or 0),
+                       min(20.0, float(request.args.get("wait", 15) or 0)))
+    if msgs is None:
+        return jsonify(ended=True, msgs=[], n=0)
+    return jsonify(msgs=msgs, n=n)
+
+
 @app.get("/pc/<name>")
 @login_required
 def pc_page(name):
     t = pc_by_name(name)
     return render_template_string(PC_HTML, name=name,
-                                  cloud=bool(PCS[t].get("cloud")))
+                                  cloud=bool(PCS[t].get("cloud")),
+                                  phone=_kind_of(name) == "phone")
 
 
 @app.get("/ui/pcs")
@@ -1963,6 +2157,7 @@ transform:translate(-50%,-50%)}
 <header><a href=/>⬅</a><b>{{name}}</b><span id=badge></span><span style="flex:1"></span>
 <a href="/pc/{{name|urlencode}}/files" style="background:#ffffff1f;padding:8px 11px;border-radius:10px">📝 Files</a>
 {% if cloud %}<a href="/serverpc/view/{{name|urlencode}}" target=_blank style="background:#22c55e;color:#fff;padding:8px 11px;border-radius:10px">🖥 Live browser</a>{% endif %}
+{% if phone %}<a href="/cam/{{name|urlencode}}" target=_blank title="Live camera + sound from this phone (nothing is recorded)" style="background:#ffffff26;color:#fff;padding:8px 11px;border-radius:10px">📷 Camera</a>{% endif %}
 <button id=livebtn onclick=toggleLive()>⚡ Live</button></header><div class=bar></div>
 <main><div class="grid two">
 <div>
@@ -3207,6 +3402,90 @@ iframe{border:0;width:100%;height:calc(100% - 36px);display:block}</style></head
 <div class=top><b>🖥 {{name}}</b><span style="opacity:.8">live browser on the server · click inside, then type</span>
 <span style="flex:1"></span><a href="/pc/{{name|urlencode}}">⌨ Steps / run</a><a href="/serverpc">☁ Server PC</a></div>
 <iframe src="{{src}}" allow="clipboard-read; clipboard-write"></iframe></body></html>"""
+
+
+CAM_HTML = r"""<!doctype html><html><head><meta name=viewport
+content="width=device-width,initial-scale=1"><title>📷 {{name}} - live camera</title><meta name=robots content=noindex>
+<style>*{box-sizing:border-box}html,body{margin:0;height:100%;background:#0b1120;color:#e2e8f0;font-family:system-ui,Segoe UI,Roboto,sans-serif}
+#top{display:flex;gap:6px;align-items:center;flex-wrap:wrap;padding:6px 10px;background:#111827}
+#top a{color:#c7d2fe;text-decoration:none}.pill{background:#1f2937;border-radius:99px;padding:4px 10px;font-size:13px}
+.dot{display:inline-block;width:9px;height:9px;border-radius:50%;background:#64748b;margin-right:5px}.dot.on{background:#22c55e}.dot.wait{background:#f59e0b}
+button,select{background:#334155;color:#fff;border:0;border-radius:9px;padding:8px 12px;font-size:14px;cursor:pointer}
+button.on{background:#16a34a}button.red{background:#dc2626}#talk{background:#4f46e5;user-select:none;touch-action:none}#talk.on{background:#16a34a}
+#wrap{position:absolute;top:50px;left:0;right:0;bottom:0;display:flex;align-items:center;justify-content:center}
+video{max-width:100%;max-height:100%;background:#000;border-radius:6px}
+#msg{position:absolute;inset:50px 0 0 0;display:flex;align-items:center;justify-content:center;text-align:center;color:#94a3b8;pointer-events:none;padding:20px;font-size:15px}
+#stats{font-size:12px;color:#94a3b8}</style></head><body>
+<div id=top><a href="/pc/{{name|urlencode}}">⬅</a><b>📷 {{name}}</b>
+<span class=pill><span class=dot id=dot></span><span id=st>starting…</span></span>
+<button id=startb onclick="go()">▶ Start</button><button id=stopb class=red onclick="stop()" style="display:none">⏹ Stop</button>
+<button onclick="flip()" title="Front / back camera">🔄 <span id=camname>back</span></button>
+<select id=q onchange="ctl({q:this.value})" title="Quality"><option value=low>Low (saves data)</option><option value=mid selected>Normal</option><option value=high>High</option></select>
+<button id=snd onclick="sound()">🔇 Sound off</button>
+<button id=talk title="Hold to talk through the phone">🎙 Hold to talk</button>
+<button onclick="fs()">⛶</button><span id=stats></span></div>
+<div id=wrap><video id=v autoplay playsinline muted></video></div><div id=msg>Press ▶ Start</div>
+<script>
+const NAME={{ name|tojson }},$=i=>document.getElementById(i);
+let pc=null,sid=null,after=0,alive=false,cam='back',mic=null,tTx=null,timer=null,last={};
+function st(t,c){$('st').textContent=t;$('dot').className='dot'+(c?' '+c:'')}
+function msg(t){$('msg').style.display=t?'flex':'none';$('msg').innerHTML=t||''}
+async function api(path,body){const r=await fetch(path,{method:body?'POST':'GET',headers:{'Content-Type':'application/json'},body:body?JSON.stringify(body):undefined});
+ if(r.status==401){location.href='/login?next='+encodeURIComponent(location.pathname);throw 'login'}return r.json()}
+function send(m){if(sid)return api('/ui/cam/'+sid+'/send',m).catch(()=>{})}
+function ctl(o){Object.assign(last,o);send(Object.assign({type:'ctl'},o))}
+async function go(){await stop(true);cam=$('camname').textContent;st('asking the phone…','wait');msg('📷 Asking the phone to start its camera…<br><small>It can take up to 15 s if the phone was idle.</small>');
+ $('startb').style.display='none';$('stopb').style.display='';
+ let r;try{r=await api('/ui/cam/'+encodeURIComponent(NAME)+'/start',{cam,q:$('q').value,mic:true})}catch(e){st('error');msg('✖ The server did not answer');return}
+ sid=r.sid;after=0;alive=true;
+ pc=new RTCPeerConnection({iceServers:r.ice});
+ pc.addTransceiver('video',{direction:'recvonly'});
+ tTx=pc.addTransceiver('audio',{direction:'sendrecv'});   // phone sound in, your voice out (when you hold 🎙)
+ const ms=new MediaStream();$('v').srcObject=ms;
+ pc.ontrack=e=>{ms.addTrack(e.track);if(e.track.kind=='video')msg('')};
+ pc.onicecandidate=e=>{if(e.candidate)send({type:'cand',c:e.candidate.toJSON()})};
+ pc.onconnectionstatechange=()=>{const s=pc&&pc.connectionState;
+  if(s=='connected'){st('live','on');msg('')}
+  else if(s=='connecting')st('connecting…','wait');
+  else if(s=='disconnected')st('weak network…','wait');
+  else if(s=='failed'){st('could not connect');msg('✖ The phone and this browser could not connect.<br><small>'+(r.relay?'Check the phone has internet.':'Run setup-turn.sh on the server (the relay) - needed on mobile data.')+'</small>')}};
+ const off=await pc.createOffer();await pc.setLocalDescription(off);
+ await send({type:'offer',sdp:pc.localDescription.sdp});
+ timer=setTimeout(()=>{if(pc&&pc.connectionState!='connected'&&!pc.remoteDescription){st('no answer');
+  msg('✖ The phone did not answer.<br><small>Is it online, with the newest KeyPresser app (with 📷 Live camera)? Try ☀ Wake first.</small>')}},30000);
+ poll();stats()}
+async function poll(){const my=sid;while(alive&&sid==my){let r;try{r=await api('/ui/cam/'+my+'/recv?after='+after+'&wait=15')}catch(e){await new Promise(x=>setTimeout(x,1500));continue}
+ if(sid!=my)return;if(r.ended){st('ended');msg('Live camera ended. Press ▶ Start again.');return cleanup()}
+ after=r.n;for(const m of r.msgs){try{
+  if(m.type=='answer'){await pc.setRemoteDescription({type:'answer',sdp:m.sdp});st('connecting…','wait')}
+  else if(m.type=='cand'&&m.c)await pc.addIceCandidate(m.c);
+  else if(m.type=='state'){if(m.cam)$('camname').textContent=cam=m.cam;if(m.err){st('phone: '+m.err);msg('✖ '+m.err)}else if(m.msg)st(m.msg,'wait')}
+  else if(m.type=='bye'){st('phone stopped');msg('The phone stopped the camera.');return cleanup()}}catch(e){console.log(e)}}}}
+function cleanup(){alive=false;clearTimeout(timer);if(pc){try{pc.close()}catch(e){}}pc=null;
+ if(mic){mic.getTracks().forEach(t=>t.stop());mic=null}$('startb').style.display='';$('stopb').style.display='none'}
+async function stop(quiet){const s=sid;sid=null;cleanup();if(s){try{await api('/ui/cam/'+s+'/stop',{})}catch(e){}}if(!quiet){st('stopped');msg('Stopped. Nothing was recorded.')}}
+function flip(){cam=cam=='back'?'front':'back';$('camname').textContent=cam;if(sid)ctl({cam})}
+function sound(){const v=$('v');v.muted=!v.muted;$('snd').textContent=v.muted?'🔇 Sound off':'🔊 Sound on';$('snd').classList.toggle('on',!v.muted);if(!v.muted)v.play().catch(()=>{})}
+async function talk(on){const b=$('talk');if(!pc||!tTx)return;
+ if(on){try{if(!mic)mic=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:true,noiseSuppression:true}});
+   const t=mic.getAudioTracks()[0];t.enabled=true;await tTx.sender.replaceTrack(t);b.classList.add('on');b.textContent='🎙 Talking…';ctl({talk:true})}
+  catch(e){alert('Microphone not allowed in this browser')}}
+ else{if(mic)mic.getAudioTracks().forEach(t=>t.enabled=false);b.classList.remove('on');b.textContent='🎙 Hold to talk';ctl({talk:false})}}
+const tb=$('talk');tb.addEventListener('pointerdown',e=>{e.preventDefault();tb.setPointerCapture(e.pointerId);talk(true)});
+['pointerup','pointercancel'].forEach(k=>tb.addEventListener(k,()=>talk(false)));
+function fs(){const v=$('v');(v.requestFullscreen||v.webkitEnterFullscreen||function(){}).call(v)}
+let prevB=0,prevT=0;
+async function stats(){while(pc){try{const r=await pc.getStats();let w=0,h=0,f=0,b=0,relay=false;
+  r.forEach(x=>{if(x.type=='inbound-rtp'&&x.kind=='video'){w=x.frameWidth||0;h=x.frameHeight||0;f=Math.round(x.framesPerSecond||0);b+=x.bytesReceived||0}
+   if(x.type=='inbound-rtp'&&x.kind=='audio')b+=x.bytesReceived||0;
+   if(x.type=='candidate-pair'&&x.state=='succeeded'&&x.nominated){const lc=r.get(x.localCandidateId),rc=r.get(x.remoteCandidateId);relay=(lc&&lc.candidateType=='relay')||(rc&&rc.candidateType=='relay')}});
+  const now=Date.now(),kb=prevT?Math.round((b-prevB)*8/(now-prevT)):0;prevB=b;prevT=now;
+  $('stats').textContent=w?`${w}×${h} · ${f} fps · ${kb} kbit/s · ${relay?'via relay':'direct'}`:''}catch(e){}
+ await new Promise(x=>setTimeout(x,2000))}}
+addEventListener('pagehide',()=>{if(sid)navigator.sendBeacon('/ui/cam/'+sid+'/stop',new Blob(['{}'],{type:'application/json'}))});
+document.addEventListener('visibilitychange',()=>{});
+st('ready');go();
+</script></body></html>"""
 
 
 UPDATES_HTML = r"""<!doctype html><html><head><meta name=viewport

@@ -1387,7 +1387,7 @@ jobs:
         shell: pwsh
         run: |
           Copy-Item KeyPresser.py server\serverpc\KeyPresser.py
-          tar -czf serverpc.tar.gz -C server serverpc/Dockerfile serverpc/start.sh serverpc/kp_linux.py serverpc/KeyPresser.py serverpc/kp-serverpc serverpc/setup-server-pc.sh serverpc/show-app.sh serverpc/open-chrome.sh serverpc/VERSION
+          tar -czf serverpc.tar.gz -C server serverpc/Dockerfile serverpc/start.sh serverpc/kp_linux.py serverpc/KeyPresser.py serverpc/kp-serverpc serverpc/setup-server-pc.sh serverpc/show-app.sh serverpc/open-chrome.sh serverpc/setup-turn.sh serverpc/VERSION
           tar -tzf serverpc.tar.gz
 
       - name: Publish release
@@ -1470,6 +1470,10 @@ jobs:
           DISPLAY=:99 python tests/serverpc_shim_test.py
       - name: Server PC pages on the server
         run: python tests/serverpc_server_test.py
+      - name: 📷 Live camera (WebRTC in Chrome, fake camera + mic)
+        run: |
+          pip install playwright
+          KP_CHROME=/usr/bin/google-chrome python tests/livecam_test.py
       - name: Build the Docker box and run the app in it
         run: |
           cp KeyPresser.py server/serverpc/
