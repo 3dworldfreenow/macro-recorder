@@ -2479,8 +2479,31 @@ function viewSet(v){const im=document.getElementById('screen');if(!im)return;
  im.style.margin='0 auto';im.style.objectFit='contain';
  if(v=='full'){im.style.width='100%';im.style.maxWidth='';im.style.maxHeight=''}
  else if(v=='fit'){im.style.width='auto';im.style.maxWidth='100%';im.style.maxHeight='calc(100vh - 150px)'}
+ else if(/^w\\d+$/.test(v)){im.style.width=v.slice(1)+'px';im.style.maxWidth='100%';im.style.maxHeight=''}
  else{im.style.width=W[v]||'auto';im.style.maxWidth='100%';im.style.maxHeight=''}
- const sel=document.getElementById('viewsel');if(sel)sel.value=v;GR.last=''}
+ const sel=document.getElementById('viewsel');if(sel){let o=sel.querySelector('option[data-w]');
+  if(/^w\\d+$/.test(v)){if(!o){o=document.createElement('option');o.dataset.w=1;sel.appendChild(o)}o.value=v;o.textContent='↔ '+v.slice(1)+' px (dragged)'}
+  sel.value=v}GR.last=''}
+/* ↘ drag the corner of the screen picture to make it bigger or smaller */
+const RZ={h:null,drag:null};
+function rzLoop(){requestAnimationFrame(rzLoop);const im=document.getElementById('screen');
+ if(!RZ.h){RZ.h=document.createElement('div');RZ.h.title='Drag to make the screen bigger or smaller';RZ.h.textContent='↘';
+  RZ.h.style.cssText='position:fixed;z-index:2147483001;width:28px;height:28px;border-radius:8px 0 8px 0;background:#4f46e5;color:#fff;'+
+   'font:bold 16px sans-serif;display:flex;align-items:center;justify-content:center;cursor:nwse-resize;touch-action:none;box-shadow:0 2px 6px #0005;user-select:none';
+  document.body.appendChild(RZ.h);
+  RZ.h.addEventListener('pointerdown',e=>{e.preventDefault();RZ.h.setPointerCapture(e.pointerId);
+   RZ.drag={x:e.clientX,w:im.getBoundingClientRect().width}});
+  RZ.h.addEventListener('pointermove',e=>{if(!RZ.drag)return;const par=im.parentElement.getBoundingClientRect().width;
+   const w=Math.round(Math.max(160,Math.min(par,RZ.drag.w+2*(e.clientX-RZ.drag.x))));
+   im.style.width=w+'px';im.style.maxWidth='100%';im.style.maxHeight='';GR.last=''});
+  const end=()=>{if(!RZ.drag)return;RZ.drag=null;viewSet('w'+Math.round(im.getBoundingClientRect().width))};
+  RZ.h.addEventListener('pointerup',end);RZ.h.addEventListener('pointercancel',end)}
+ const fs=im&&im.closest('#fs');const on=im&&im.naturalWidth&&im.offsetParent&&!(fs&&getComputedStyle(fs).display!='none');
+ if(!on){RZ.h.style.display='none';return}
+ const R=im.getBoundingClientRect();if(R.bottom<0||R.top>innerHeight){RZ.h.style.display='none';return}
+ const k=Math.min(R.width/im.naturalWidth,R.height/im.naturalHeight),w=im.naturalWidth*k,h=im.naturalHeight*k;
+ RZ.h.style.display='flex';RZ.h.style.left=(R.left+(R.width+w)/2-28)+'px';RZ.h.style.top=(R.top+(R.height+h)/2-28)+'px'}
+requestAnimationFrame(rzLoop);
 (()=>{let v='';try{v=localStorage.getItem(VK)||''}catch(e){}viewSet(v||'fit')})();
 </script></body></html>"""
 
